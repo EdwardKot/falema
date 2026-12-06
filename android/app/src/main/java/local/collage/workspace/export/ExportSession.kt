@@ -42,6 +42,11 @@ sealed interface ExportDestination {
     data class SafFolder(val treeUri: Uri, val displayName: String? = null) : ExportDestination
 }
 
+enum class ExportScope {
+    StagedBatch,
+    CurrentPage,
+}
+
 data class BatchBlockingIssue(
     val pageId: String,
     val pageNumber: Int,
@@ -70,6 +75,7 @@ data class ExportProgress(
 )
 
 data class ExportState(
+    val scope: ExportScope = ExportScope.StagedBatch,
     val isRunning: Boolean = false,
     val progress: ExportProgress? = null,
     val batchPrefix: String? = null,
@@ -78,6 +84,7 @@ data class ExportState(
     val statusMessage: String? = null,
     val completedButtonLabel: String? = null,
     val completedSnapshot: CompositionSnapshot? = null,
+    val completedPageId: String? = null,
     val destinationLabel: String? = null,
 ) {
     val canRetry: Boolean
@@ -85,6 +92,15 @@ data class ExportState(
 
     val isCompletedSuccess: Boolean
         get() = !isRunning && outcomes.isNotEmpty() && failures.isEmpty() && completedButtonLabel != null
+
+    fun isBatchCompletedFor(snapshot: CompositionSnapshot): Boolean =
+        scope == ExportScope.StagedBatch && isCompletedSuccess && completedSnapshot == snapshot
+
+    fun isCurrentPageCompletedFor(snapshot: CompositionSnapshot, pageId: String): Boolean =
+        scope == ExportScope.CurrentPage &&
+            isCompletedSuccess &&
+            completedSnapshot == snapshot &&
+            completedPageId == pageId
 }
 
 /**
@@ -109,6 +125,8 @@ class ExportSession(
     private var lastFrozenSnapshot: CompositionSnapshot? = null
     private var lastAssetSizes: Map<String, PixelSize> = emptyMap()
     private var lastDestination: ExportDestination? = null
+    private var lastScope: ExportScope = ExportScope.StagedBatch
+    private var lastTargetPageId: String? = null
 
     private val appName: String = appContext.getString(R.string.app_name)
 
@@ -164,8 +182,52 @@ class ExportSession(
         lastFrozenSnapshot = snapshot
         lastAssetSizes = HashMap(assetSizes)
         lastDestination = destination
+        lastScope = ExportScope.StagedBatch
+        lastTargetPageId = null
 
         launchTasks(
+            scope = ExportScope.StagedBatch,
+            targetPageId = null,
+            prefix = prefix,
+            snapshot = snapshot,
+            assetSizes = lastAssetSizes,
+            destination = destination,
+            tasks = tasks,
+            previousOutcomes = emptyList(),
+        )
+    }
+
+    /**
+     * Exports only the currently active canvas page (draft or selected staged page)
+     * without requiring it to be added to the staging queue.
+     */
+    fun startCurrentPage(
+        snapshot: CompositionSnapshot,
+        page: CollagePage,
+        assetSizes: Map<String, PixelSize>,
+        destination: ExportDestination,
+    ) {
+        if (_state.value.isRunning) return
+        if (!page.isComplete) {
+            _state.value = ExportState(
+                scope = ExportScope.CurrentPage,
+                statusMessage = "当前画布尚有空照片位",
+            )
+            return
+        }
+
+        val prefix = ExportBatchName.makePrefix()
+        val tasks = listOf(Triple(1, page, ExportBatchName.pageFileName(prefix, 1)))
+
+        lastFrozenSnapshot = snapshot
+        lastAssetSizes = HashMap(assetSizes)
+        lastDestination = destination
+        lastScope = ExportScope.CurrentPage
+        lastTargetPageId = page.id
+
+        launchTasks(
+            scope = ExportScope.CurrentPage,
+            targetPageId = page.id,
             prefix = prefix,
             snapshot = snapshot,
             assetSizes = lastAssetSizes,
@@ -184,6 +246,8 @@ class ExportSession(
 
         val retryTasks = current.failures.map { Triple(it.pageNumber, it.page, it.fileName) }
         launchTasks(
+            scope = lastScope,
+            targetPageId = lastTargetPageId,
             prefix = prefix,
             snapshot = snapshot,
             assetSizes = lastAssetSizes,
@@ -211,6 +275,8 @@ class ExportSession(
     }
 
     private fun launchTasks(
+        scope: ExportScope,
+        targetPageId: String?,
         prefix: String,
         snapshot: CompositionSnapshot,
         assetSizes: Map<String, PixelSize>,
@@ -224,6 +290,7 @@ class ExportSession(
         }
 
         _state.value = ExportState(
+            scope = scope,
             isRunning = true,
             progress = ExportProgress(
                 completed = 0,
@@ -233,11 +300,15 @@ class ExportSession(
             batchPrefix = prefix,
             outcomes = previousOutcomes,
             failures = emptyList(),
-            statusMessage = "正在渲染 ${tasks.size} 张拼图…",
+            statusMessage = if (scope == ExportScope.CurrentPage) {
+                "正在导出当前画布…"
+            } else {
+                "正在渲染 ${tasks.size} 张拼图…"
+            },
             destinationLabel = destLabel,
         )
 
-        activeJob = scope.launch {
+        activeJob = this.scope.launch {
             val outcomes = previousOutcomes.toMutableList()
             val failures = mutableListOf<FailedExportPage>()
             val completedPageNumbers = HashSet<Int>()
@@ -320,18 +391,31 @@ class ExportSession(
                 }
 
                 val summary = if (failures.isEmpty()) {
-                    "已导出 ${outcomes.size} 张至$destLabel（$drSummary）"
+                    if (scope == ExportScope.CurrentPage) {
+                        "已导出当前画布至$destLabel（$drSummary）"
+                    } else {
+                        "已导出 ${outcomes.size} 张至$destLabel（$drSummary）"
+                    }
                 } else {
-                    "成功 ${outcomes.size} 张，失败 ${failures.size} 张，可按原编号重试"
+                    if (scope == ExportScope.CurrentPage) {
+                        "当前画布导出失败：${failures.first().error}"
+                    } else {
+                        "成功 ${outcomes.size} 张，失败 ${failures.size} 张，可按原编号重试"
+                    }
                 }
                 val buttonLabel = if (failures.isEmpty()) {
-                    "已导出 ${outcomes.size} 张至$destLabel"
+                    if (scope == ExportScope.CurrentPage) {
+                        "已导出当前"
+                    } else {
+                        "已导出 ${outcomes.size} 张至$destLabel"
+                    }
                 } else {
                     null
                 }
 
                 _state.update {
                     it.copy(
+                        scope = scope,
                         isRunning = false,
                         progress = null,
                         outcomes = outcomes.toList(),
@@ -339,6 +423,7 @@ class ExportSession(
                         statusMessage = summary,
                         completedButtonLabel = buttonLabel,
                         completedSnapshot = snapshot.takeIf { buttonLabel != null },
+                        completedPageId = targetPageId.takeIf { buttonLabel != null },
                     )
                 }
             } catch (_: CancellationException) {

@@ -49,7 +49,7 @@ class MainActivity : ComponentActivity() {
         if (treeUri != null) {
             val docId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
             val label = docId?.substringAfterLast(':')?.substringAfterLast('/')?.ifBlank { null }
-            container.workspaceController.startExport(
+            container.workspaceController.startPendingSafExport(
                 ExportDestination.SafFolder(treeUri = treeUri, displayName = label),
             )
         }

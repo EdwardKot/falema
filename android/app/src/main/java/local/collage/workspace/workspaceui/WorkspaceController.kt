@@ -22,6 +22,7 @@ import local.collage.workspace.composition.CompositionStore
 import local.collage.workspace.composition.SlotAddress
 import local.collage.workspace.export.BatchBlockingIssue
 import local.collage.workspace.export.ExportDestination
+import local.collage.workspace.export.ExportScope
 import local.collage.workspace.export.ExportSession
 import local.collage.workspace.imaging.CacheManager
 import local.collage.workspace.layout.PageTemplate
@@ -62,7 +63,7 @@ data class WorkspaceUiState(
     val portraitTab: StudioPaneTab = StudioPaneTab.Library,
     val compactTab: StudioPaneTab = StudioPaneTab.Canvas,
     val showBatchReview: Boolean = false,
-    val showExportDialog: Boolean = false,
+    val exportDialogScope: ExportScope? = null,
     val showColorPicker: Boolean = false,
     val showSavePresetDialog: Boolean = false,
     val showSaveTemplateDialog: Boolean = false,
@@ -99,6 +100,7 @@ class WorkspaceController(
 
     private var lastRandomAssignments: Map<String, String> = emptyMap()
     private var lastSmartPairSet: Set<String> = emptySet()
+    private var pendingSafExportScope: ExportScope = ExportScope.StagedBatch
     private var pairingJob: Job? = null
     private var colorJob: Job? = null
     private var bannerJob: Job? = null
@@ -115,6 +117,19 @@ class WorkspaceController(
                 export.isCompletedSuccess && export.completedSnapshot != snap
             }.collect { stale ->
                 if (stale) exportSession.clearCompletedStatusFor(compositionStore.current)
+            }
+        }
+
+        // Notify via floating canvas capsule when a single-page top-bar export finishes
+        scope.launch {
+            var wasRunningCurrentPage = false
+            exportSession.state.collect { export ->
+                if (export.scope == ExportScope.CurrentPage && export.isRunning) {
+                    wasRunningCurrentPage = true
+                } else if (wasRunningCurrentPage && export.scope == ExportScope.CurrentPage && !export.isRunning) {
+                    wasRunningCurrentPage = false
+                    export.statusMessage?.let(::showBanner)
+                }
             }
         }
 
@@ -542,8 +557,17 @@ class WorkspaceController(
         _uiState.update { it.copy(showBatchReview = show) }
     }
 
-    fun setShowExportDialog(show: Boolean) {
-        _uiState.update { it.copy(showExportDialog = show) }
+    fun openExportDialog(scope: ExportScope) {
+        _uiState.update { it.copy(exportDialogScope = scope) }
+    }
+
+    fun closeExportDialog() {
+        _uiState.update { it.copy(exportDialogScope = null) }
+    }
+
+    fun prepareSafExport(scope: ExportScope) {
+        pendingSafExportScope = scope
+        _uiState.update { it.copy(exportDialogScope = null) }
     }
 
     fun setShowColorPicker(show: Boolean) {
@@ -580,13 +604,26 @@ class WorkspaceController(
         _uiState.update { it.copy(pairReason = null) }
     }
 
-    fun startExport(destination: ExportDestination) {
-        _uiState.update { it.copy(showExportDialog = false) }
-        exportSession.startBatch(
-            snapshot = compositionStore.current,
-            assetSizes = assetLibrary.current.assetSizes,
-            destination = destination,
-        )
+    fun startExport(destination: ExportDestination, scope: ExportScope) {
+        _uiState.update { it.copy(exportDialogScope = null) }
+        val snap = compositionStore.current
+        when (scope) {
+            ExportScope.StagedBatch -> exportSession.startBatch(
+                snapshot = snap,
+                assetSizes = assetLibrary.current.assetSizes,
+                destination = destination,
+            )
+            ExportScope.CurrentPage -> exportSession.startCurrentPage(
+                snapshot = snap,
+                page = activePage(snap),
+                assetSizes = assetLibrary.current.assetSizes,
+                destination = destination,
+            )
+        }
+    }
+
+    fun startPendingSafExport(destination: ExportDestination) {
+        startExport(destination = destination, scope = pendingSafExportScope)
     }
 
     fun saveProjectToUri(uri: Uri) {

@@ -60,6 +60,7 @@ import local.collage.workspace.composition.CompositionSnapshot
 import local.collage.workspace.designsystem.ColorSwatchButton
 import local.collage.workspace.designsystem.WorkspaceIcons
 import local.collage.workspace.designsystem.WorkspaceTokens
+import local.collage.workspace.export.ExportScope
 import local.collage.workspace.imaging.CacheUsageSnapshot
 import local.collage.workspace.imaging.PreviewImageCache
 import local.collage.workspace.layout.PixelSize
@@ -182,14 +183,19 @@ fun BatchReviewDialog(
 @Composable
 fun ExportDestinationDialog(
     snapshot: CompositionSnapshot,
+    scope: ExportScope,
     onExportToGallery: () -> Unit,
     onChooseSafFolder: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val appName = stringResource(R.string.app_name)
+    val titleText = when (scope) {
+        ExportScope.CurrentPage -> "导出当前画布（1 张）"
+        ExportScope.StagedBatch -> "渲染全部（${snapshot.stagedPages.size} 张）"
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("渲染全部（${snapshot.stagedPages.size} 张）") },
+        title = { Text(titleText) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
@@ -197,6 +203,13 @@ fun ExportDestinationDialog(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (scope == ExportScope.CurrentPage) {
+                    Text(
+                        text = "仅导出当前画布的这一张拼图，不影响待渲染队列。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 Button(
                     onClick = onExportToGallery,
                     modifier = Modifier.fillMaxWidth(),

@@ -71,6 +71,7 @@ import local.collage.workspace.composition.CompositionStore
 import local.collage.workspace.designsystem.WorkspaceIcons
 import local.collage.workspace.designsystem.WorkspaceTokens
 import local.collage.workspace.export.ExportDestination
+import local.collage.workspace.export.ExportScope
 import local.collage.workspace.imaging.PreviewImageCache
 import local.collage.workspace.layout.FreePhotoFrame
 import local.collage.workspace.layout.FreePhotoResize
@@ -205,7 +206,9 @@ fun WorkspaceScreen(
                     showInspector = uiState.showInspectorPane,
                     canUndo = undoState.canUndo,
                     canRedo = undoState.canRedo,
-                    stagedCount = snapshot.stagedPages.size,
+                    canExportCurrentPage = activePage.isComplete && !exportState.isRunning,
+                    isExportingCurrentPage = exportState.scope == ExportScope.CurrentPage && exportState.isRunning,
+                    isCurrentPageExportCompleted = exportState.isCurrentPageCompletedFor(snapshot, activePage.id),
                     onToggleLibrary = controller::toggleLibraryPane,
                     onToggleInspector = controller::toggleInspectorPane,
                     onPickSystemGallery = onPickSystemGallery,
@@ -215,8 +218,13 @@ fun WorkspaceScreen(
                     onRedo = { controller.compositionStore.redo() },
                     onSaveProject = onSaveProject,
                     onOpenProject = onOpenProject,
-                    onOpenBatchReview = { controller.setShowBatchReview(true) },
-                    onOpenExport = { controller.setShowExportDialog(true) },
+                    onExportCurrentPage = {
+                        if (exportState.isCurrentPageCompletedFor(snapshot, activePage.id)) {
+                            controller.exportSession.dismissStatus()
+                        } else {
+                            controller.openExportDialog(ExportScope.CurrentPage)
+                        }
+                    },
                 )
                 HorizontalDivider(
                     thickness = WorkspaceTokens.Hairline,
@@ -373,7 +381,7 @@ fun WorkspaceScreen(
                         onDeletePage = controller.compositionStore::deleteStagedPage,
                         onClearStaging = controller.compositionStore::clearStaging,
                         onOpenBatchReview = { controller.setShowBatchReview(true) },
-                        onOpenExportDialog = { controller.setShowExportDialog(true) },
+                        onOpenExportDialog = { controller.openExportDialog(ExportScope.StagedBatch) },
                         onCancelExport = controller.exportSession::cancel,
                         onRetryExport = controller.exportSession::retryFailed,
                         onDismissExportStatus = controller.exportSession::dismissStatus,
@@ -435,8 +443,8 @@ fun WorkspaceScreen(
                                     ) {
                                         val totalH = maxHeight.value.coerceAtLeast(320f)
                                         val compactEmptyStaging = snapshot.stagedPages.isEmpty() &&
-                                            !exportState.isRunning &&
-                                            exportState.statusMessage == null
+                                            !(exportState.scope == ExportScope.StagedBatch &&
+                                                (exportState.isRunning || exportState.statusMessage != null))
                                         Column(modifier = Modifier.fillMaxSize()) {
                                             if (compactEmptyStaging) {
                                                 // Ironclad UX rule: when Staging has 0 pages, keep it compact so all 5 Inspector sections never get clipped
@@ -614,15 +622,22 @@ fun WorkspaceScreen(
         )
     }
 
-    if (uiState.showExportDialog) {
+    val exportScope = uiState.exportDialogScope
+    if (exportScope != null) {
         ExportDestinationDialog(
             snapshot = snapshot,
-            onExportToGallery = { controller.startExport(ExportDestination.SystemGallery) },
+            scope = exportScope,
+            onExportToGallery = {
+                controller.startExport(
+                    destination = ExportDestination.SystemGallery,
+                    scope = exportScope,
+                )
+            },
             onChooseSafFolder = {
-                controller.setShowExportDialog(false)
+                controller.prepareSafExport(exportScope)
                 onPickSafExportFolder()
             },
-            onDismiss = { controller.setShowExportDialog(false) },
+            onDismiss = controller::closeExportDialog,
         )
     }
 
@@ -696,7 +711,9 @@ private fun StudioTopBar(
     showInspector: Boolean,
     canUndo: Boolean,
     canRedo: Boolean,
-    stagedCount: Int,
+    canExportCurrentPage: Boolean,
+    isExportingCurrentPage: Boolean,
+    isCurrentPageExportCompleted: Boolean,
     onToggleLibrary: () -> Unit,
     onToggleInspector: () -> Unit,
     onPickSystemGallery: () -> Unit,
@@ -706,8 +723,7 @@ private fun StudioTopBar(
     onRedo: () -> Unit,
     onSaveProject: () -> Unit,
     onOpenProject: () -> Unit,
-    onOpenBatchReview: () -> Unit,
-    onOpenExport: () -> Unit,
+    onExportCurrentPage: () -> Unit,
 ) {
     var projectMenuOpen by remember { mutableStateOf(false) }
 
@@ -835,23 +851,26 @@ private fun StudioTopBar(
                     )
                 }
 
-                if (stagedCount > 0) {
-                    IconButton(onClick = onOpenBatchReview, modifier = Modifier.size(34.dp)) {
-                        Icon(
-                            imageVector = WorkspaceIcons.GridReview,
-                            contentDescription = "批量审阅",
-                            modifier = Modifier.size(17.dp),
-                        )
-                    }
-                    FilledTonalButton(
-                        onClick = onOpenExport,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                        modifier = Modifier.height(32.dp),
-                    ) {
-                        Icon(WorkspaceIcons.Export, null, Modifier.size(14.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("导出 $stagedCount", style = MaterialTheme.typography.labelMedium)
-                    }
+                FilledTonalButton(
+                    onClick = onExportCurrentPage,
+                    enabled = canExportCurrentPage || isCurrentPageExportCompleted,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                    modifier = Modifier.height(32.dp),
+                ) {
+                    Icon(
+                        imageVector = if (isCurrentPageExportCompleted) WorkspaceIcons.Check else WorkspaceIcons.Export,
+                        contentDescription = null,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = when {
+                            isExportingCurrentPage -> "导出中…"
+                            isCurrentPageExportCompleted -> "已导出当前"
+                            else -> "导出当前"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                    )
                 }
 
                 IconButton(

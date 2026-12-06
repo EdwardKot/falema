@@ -49,6 +49,7 @@ import local.collage.workspace.designsystem.PaneHeader
 import local.collage.workspace.designsystem.WorkspaceIcons
 import local.collage.workspace.designsystem.WorkspaceTokens
 import local.collage.workspace.export.BatchBlockingIssue
+import local.collage.workspace.export.ExportScope
 import local.collage.workspace.export.ExportState
 import local.collage.workspace.imaging.PreviewImageCache
 import local.collage.workspace.layout.PixelSize
@@ -182,9 +183,12 @@ internal fun StagingPane(
                 }
             }
 
-            val showAuxiliaryStatus = exportState.isRunning ||
-                exportState.failures.isNotEmpty() ||
-                (!exportState.isCompletedSuccess && exportState.statusMessage != null)
+            val isBatchScope = exportState.scope == ExportScope.StagedBatch
+            val showAuxiliaryStatus = isBatchScope && (
+                exportState.isRunning ||
+                    exportState.failures.isNotEmpty() ||
+                    (!exportState.isCompletedSuccess && exportState.statusMessage != null)
+                )
             if (showAuxiliaryStatus) {
                 ExportStatusBlock(
                     state = exportState,
@@ -194,7 +198,7 @@ internal fun StagingPane(
                 )
             }
 
-            if (exportState.completedSnapshot == snapshot && exportState.isCompletedSuccess && blockingIssue == null) {
+            if (exportState.isBatchCompletedFor(snapshot) && blockingIssue == null) {
                 FilledTonalButton(
                     onClick = onDismissExportStatus,
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
@@ -231,7 +235,7 @@ internal fun StagingPane(
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = when {
-                            exportState.isRunning -> {
+                            isBatchScope && exportState.isRunning -> {
                                 val prog = exportState.progress
                                 if (prog != null) "正在导出 ${prog.completed}/${prog.total} 张…" else "正在渲染…"
                             }
