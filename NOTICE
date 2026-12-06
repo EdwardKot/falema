@@ -1,0 +1,7 @@
+Required Notice: Copyright (c) 2026 EdwardKot (https://github.com/EdwardKot/falema). Falema (发了吗) is created by EdwardKot.
+
+Third-Party Notices:
+
+- MozJPEG / libjpeg-turbo (macOS static library in macos/Vendor/MozJPEG/):
+  This software is based in part on the work of the Independent JPEG Group.
+  See macos/Vendor/MozJPEG/Notices/ for the full upstream IJG, Modified (3-clause) BSD, and zlib license terms.

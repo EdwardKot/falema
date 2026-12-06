@@ -1,0 +1,125 @@
+# ==============================================================================
+# Internal handoff and local agent configuration
+# ==============================================================================
+*[Aa][Gg][Ee][Nn][Tt][Ss]*.[Mm][Dd]
+HANDOFF.md
+*HANDOFF*.md
+*handoff*.md
+UI_DESIGN_PLAN.md
+ROADMAP.md
+CLAUDE.md
+GEMINI.md
+.claude/
+.cursor/
+.codex/
+.agents/
+.gemini/
+.antigravity/
+.mcp.json
+*.local.mcp.json
+
+# ==============================================================================
+# Secrets, Signing Keys, Keystores, Certificates & Local Credentials
+# ==============================================================================
+*.jks
+*.jks.*
+*.keystore
+*.keystore.*
+*.bks
+*.p12
+*.pfx
+*.pkcs12
+*.pem
+*.pem.*
+*.key
+*.cer
+*.crt
+*.der
+*.p8
+*.mobileprovision
+*.provisionprofile
+*.asc
+*.gpg
+*.kdbx
+.aws/
+.ssh/
+.gnupg/
+.netrc
+.npmrc
+.pypirc
+.git-credentials
+
+local.properties
+keystore.properties
+signing.properties
+release.properties
+secrets.properties
+*.secret
+*.secrets
+secrets/
+Signing.xcconfig
+Secrets.xcconfig
+*.local.xcconfig
+
+.env
+.env.*
+.envrc
+!.env.example
+
+google-services.json
+GoogleService-Info.plist
+*service-account*.json
+*credentials*.json
+AuthKey_*.p8
+
+# ==============================================================================
+# macOS / Xcode Build Artifacts & Distributables
+# ==============================================================================
+.DS_Store
+._*
+.build/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+*.xcscmblueprint
+*.xccheckout
+*.moved-aside
+*.xcresult
+*.xcarchive
+*.app
+*.dSYM
+*.dSYM.zip
+macos/dist/
+*.dmg
+*.pkg
+
+# ==============================================================================
+# Android / Gradle / IDE Build Artifacts & Distributables
+# ==============================================================================
+.gradle/
+.kotlin/
+/android/build/
+/android/**/build/
+.idea/
+*.iml
+captures/
+.externalNativeBuild/
+.cxx/
+*.hprof
+*.apk
+*.ap_
+*.aab
+*.dex
+
+# ==============================================================================
+# Editor, OS, Logs & User Project Files
+# ==============================================================================
+Thumbs.db
+*.swp
+*.swo
+*~
+*.log
+*.ips
+*.tmp
+*.flmproject
+*.flmproject.*

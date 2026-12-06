@@ -1,0 +1,79 @@
+name: CollageWorkspace
+configFiles:
+  Debug: App/Brand.xcconfig
+  Release: App/Brand.xcconfig
+options:
+  deploymentTarget:
+    macOS: "27.2"
+settings:
+  base:
+    SWIFT_VERSION: 6.0
+    ARCHS: arm64
+targets:
+  CollageWorkspace:
+    type: application
+    platform: macOS
+    sources:
+      - Sources
+      - path: App/Assets.xcassets
+        buildPhase: resources
+      - path: Vendor/MozJPEG/Notices
+        buildPhase: resources
+    dependencies:
+      - framework: Vendor/MozJPEG/libCollageMozJPEG.a
+        embed: false
+    configFiles:
+      Debug: App/App.xcconfig
+      Release: App/App.xcconfig
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        CFBundleDisplayName: "$(APP_DISPLAY_NAME)"
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: 发了吗拼图工程
+            CFBundleTypeRole: Editor
+            LSHandlerRank: Owner
+            LSItemContentTypes: [local.collage.workspace.project]
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: local.collage.workspace.project
+            UTTypeDescription: 发了吗拼图工程
+            UTTypeConformsTo: [public.json]
+            UTTypeTagSpecification:
+              public.filename-extension: [flmproject]
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.photography
+        LIBRARY_SEARCH_PATHS: "$(SRCROOT)/Vendor/MozJPEG"
+        HEADER_SEARCH_PATHS: "$(SRCROOT)/Vendor/MozJPEG/include"
+        SWIFT_OBJC_BRIDGING_HEADER: Sources/JPEGEncoding/MozJPEGBridge.h
+        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGN_ENTITLEMENTS: App/App.entitlements
+        ENABLE_USER_SCRIPT_SANDBOXING: YES
+      configs:
+        Release:
+          DEPLOYMENT_POSTPROCESSING: YES
+          STRIP_INSTALLED_PRODUCT: YES
+          STRIP_STYLE: debugging
+  CollageWorkspaceTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources: [Tests]
+    dependencies:
+      - target: CollageWorkspace
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: local.collage.workspace.tests
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/$(APP_DISPLAY_NAME).app/Contents/MacOS/$(APP_DISPLAY_NAME)"
+        CODE_SIGN_IDENTITY: "-"
+schemes:
+  CollageWorkspace:
+    build:
+      targets:
+        CollageWorkspace: all
+    test:
+      targets: [CollageWorkspaceTests]
