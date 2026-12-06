@@ -30,6 +30,7 @@ import local.collage.workspace.pairingassist.RandomPairing
 import local.collage.workspace.pairingassist.SmartPairingEngine
 import local.collage.workspace.presetlibrary.PresetLibraryStore
 import local.collage.workspace.projectdocument.ProjectDocumentStore
+import local.collage.workspace.updater.AppUpdateManager
 
 enum class LibraryUsageFilter(val title: String) {
     All("全部"),
@@ -82,6 +83,7 @@ class WorkspaceController(
     val projectDocument: ProjectDocumentStore,
     val exportSession: ExportSession,
     val cacheManager: CacheManager,
+    val appUpdateManager: AppUpdateManager,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -569,6 +571,7 @@ class WorkspaceController(
     fun clearAllCaches() {
         scope.launch {
             cacheManager.clearAllCaches()
+            appUpdateManager.onDiskCacheCleared()
             showBanner("已清理图像与磁盘缓存")
         }
     }

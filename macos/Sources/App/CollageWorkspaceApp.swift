@@ -4,6 +4,7 @@ import SwiftUI
 struct CollageWorkspaceApp: App {
     @State private var presets = CustomPresetLibrary()
     @State private var pageTemplates = PageTemplateLibrary()
+    @State private var updater = AppUpdateSession()
 
     private var title: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
@@ -16,6 +17,31 @@ struct CollageWorkspaceApp: App {
         }
         .windowToolbarStyle(.unified(showsTitle: true))
         .defaultSize(width: 1260, height: 820)
+        .commands {
+            AppUpdateCommands()
+        }
+
+        Window("检查更新", id: AppUpdateWindowID.id) {
+            UpdateWindowView(updater: updater)
+        }
+        .windowResizability(.contentSize)
+        .defaultPosition(.center)
+    }
+}
+
+private enum AppUpdateWindowID {
+    static let id = "app-update"
+}
+
+private struct AppUpdateCommands: Commands {
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some Commands {
+        CommandGroup(after: .appInfo) {
+            Button("检查更新…") {
+                openWindow(id: AppUpdateWindowID.id)
+            }
+        }
     }
 }
 

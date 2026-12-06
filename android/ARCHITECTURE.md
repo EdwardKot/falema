@@ -75,6 +75,12 @@
 - **`ColorAssist`**：基于低分辨率软件缩略图（如长边 $\le 160\text{ px}$）在 `Dispatchers.Default` 计算主色、柔和底色与色系分类，零额外依赖。
 - **`PairingAssist`（后续阶段）**：优先评估系统端侧视觉能力（LiteRT / ML Kit Image Labeling & Face Detection，或动态模块按需下发），严禁将数十 MB 的离线视觉模型直接塞进首版基础 APK。
 
+### 2.8 手动应用更新（零新增第三方依赖）
+
+- **`updater`（`AppUpdateManager` + 纯 Kotlin `ReleaseSelector`）**：不引入 OkHttp/Retrofit，直接使用标准库 `HttpURLConnection`（HTTPS）与既有 `kotlinx.serialization` 解析 GitHub Releases API（`/repos/EdwardKot/falema/releases?per_page=10`），自动跳过 macOS `.dmg`、草稿与预发布版本，仅筛选稳定 `.apk`。
+- **安全与离线边界**：仅在用户于「设置」手动点击「检查更新」时联网，绝不在启动或后台轮询；逐跳校验重定向仅允许 `https://github.com` 与 `https://*.githubusercontent.com`；支持校验 `.apk.sha256` 伴随文件或 Release 正文中的 SHA-256，校验失败自动删除；安装包落入 `cacheDir/updates/`，经 `FileProvider` 移交系统安装器，并由 `CacheManager` 统一纳管清理。
+- **权限增量**：仅新增 `INTERNET` 与 `REQUEST_INSTALL_PACKAGES`，Release APK 体积保持 `3.0 MB`。
+
 ## 3. 与 macOS 端的共享与隔离边界
 
 | 维度 | 策略 |

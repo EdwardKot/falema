@@ -75,6 +75,7 @@ import local.collage.workspace.imaging.PreviewImageCache
 import local.collage.workspace.layout.FreePhotoFrame
 import local.collage.workspace.layout.FreePhotoResize
 import local.collage.workspace.layout.RectD
+import java.io.File
 
 /**
  * Adaptive Android 17 tablet studio screen powered by WindowSizeClass:
@@ -92,6 +93,8 @@ fun WorkspaceScreen(
     onPickSafExportFolder: () -> Unit,
     onSaveProject: () -> Unit,
     onOpenProject: () -> Unit,
+    onInstallUpdateApk: (File) -> Unit,
+    onOpenExternalUrl: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val snapshot by controller.compositionStore.snapshot.collectAsStateWithLifecycle()
@@ -103,6 +106,7 @@ fun WorkspaceScreen(
     val exportState by controller.exportSession.state.collectAsStateWithLifecycle()
     val blockingIssue by controller.blockingIssue.collectAsStateWithLifecycle()
     val cacheUsage by controller.cacheManager.usage.collectAsStateWithLifecycle()
+    val updateState by controller.appUpdateManager.state.collectAsStateWithLifecycle()
     val uiState by controller.uiState.collectAsStateWithLifecycle()
 
     val windowSizeClass = currentWindowAdaptiveInfoV2().windowSizeClass
@@ -624,8 +628,15 @@ fun WorkspaceScreen(
 
     if (uiState.showStorageAndCacheDialog) {
         StorageAndCacheDialog(
+            currentVersion = controller.appUpdateManager.currentVersion,
+            updateState = updateState,
             hasAllFilesAccess = libraryState.hasAllFilesAccess,
             cacheUsage = cacheUsage,
+            onCheckUpdates = controller.appUpdateManager::checkForUpdates,
+            onDownloadUpdate = controller.appUpdateManager::downloadUpdate,
+            onCancelUpdate = controller.appUpdateManager::cancelActiveTask,
+            onInstallUpdateApk = onInstallUpdateApk,
+            onOpenExternalUrl = onOpenExternalUrl,
             onRequestAllFilesAccess = {
                 controller.closeStorageAndCacheDialog()
                 onRequestAllFilesAccess()
@@ -849,7 +860,7 @@ private fun StudioTopBar(
                 ) {
                     Icon(
                         imageVector = WorkspaceIcons.Settings,
-                        contentDescription = "权限与缓存管理",
+                        contentDescription = "设置",
                         modifier = Modifier.size(18.dp),
                     )
                 }

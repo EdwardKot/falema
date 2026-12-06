@@ -12,6 +12,7 @@ import local.collage.workspace.jpegencoding.JpegEncoder
 import local.collage.workspace.pairingassist.SmartPairingEngine
 import local.collage.workspace.presetlibrary.PresetLibraryStore
 import local.collage.workspace.projectdocument.ProjectDocumentStore
+import local.collage.workspace.updater.AppUpdateManager
 import local.collage.workspace.workspaceui.WorkspaceController
 
 /**
@@ -34,6 +35,7 @@ class AppContainer(context: Context) {
         imageCache = previewImageCache,
         colorAssist = colorAssist,
     )
+    val appUpdateManager: AppUpdateManager = AppUpdateManager(appContext)
     val exportSession: ExportSession = ExportSession(
         context = appContext,
         assetLibrary = assetLibrary,
@@ -50,5 +52,6 @@ class AppContainer(context: Context) {
         projectDocument = projectDocument,
         exportSession = exportSession,
         cacheManager = cacheManager,
+        appUpdateManager = appUpdateManager,
     )
 }
