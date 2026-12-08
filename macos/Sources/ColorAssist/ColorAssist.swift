@@ -7,6 +7,14 @@ actor ColorAssist {
     struct Contribution: Equatable, Sendable {
         let asset: PhotoAsset
         let area: Double
+        /// The photo's frame on the canvas (pixels, top-left origin); with it 智能填充 adds edge light.
+        var frame: CGRect? = nil
+    }
+
+    /// Where one analysed photo sits, so its edge light can be anchored to it.
+    struct LightPlacement: Sendable {
+        let photo: String
+        let frame: CGRect
     }
 
     struct HueBin: Sendable {
@@ -38,6 +46,8 @@ actor ColorAssist {
         let castB: Double
         /// How much of the photo counted toward the cast (0...1), so a small all-red photo weighs little.
         let castWeight: Double
+        /// Edge strips for 智能填充's light.
+        let edges: EdgeStrips
 
         static let lightnessBins = 32
     }
@@ -63,7 +73,9 @@ actor ColorAssist {
         return Self.softBackground(from: items)
     }
 
-    func adaptiveBackdrop(weighted contributions: [Contribution], flipped: Bool = false) async -> BackdropResult? {
+    func adaptiveBackdrop(
+        weighted contributions: [Contribution], canvas: PixelSize? = nil, flipped: Bool = false
+    ) async -> BackdropResult? {
         guard !contributions.isEmpty else { return nil }
         var items: [(profile: PhotoProfile, area: Double)] = []
         items.reserveCapacity(contributions.count)
@@ -72,7 +84,10 @@ actor ColorAssist {
             let weight = item.area.isFinite && item.area > 0 ? item.area : 0
             items.append((profile, weight))
         }
-        return Self.adaptiveBackdrop(from: items, flipped: flipped)
+        let placements = contributions.map { item in
+            item.frame.map { LightPlacement(photo: item.asset.id.absoluteString, frame: $0) }
+        }
+        return Self.adaptiveBackdrop(from: items, flipped: flipped, placements: placements, canvas: canvas)
     }
 
     /// Tone-on-tone gallery mat (pure local, deterministic, texture-free).
@@ -84,9 +99,14 @@ actor ColorAssist {
     /// 2. Light mat sits just above the photos' highlights; dark mat sits just above their shadows,
     ///    never a lit brown frame around a night scene. Low-key sets default dark; `flipped` swaps.
     /// 3. One hue only, very low chroma, a gentle light fall-off and one soft glow: no hue shifts.
+    /// 4. 智能填充: with `placements` (aligned with `items`) and `canvas`, each placed photo's edge
+    ///    colours spill into the margin around it as light (`CanvasBackdrop.SmartLight`). The more
+    ///    neighbouring photos clash, the more neutral the mat (−70 % chroma at full clash).
     nonisolated static func adaptiveBackdrop(
         from items: [(profile: PhotoProfile, area: Double)],
-        flipped: Bool = false
+        flipped: Bool = false,
+        placements: [LightPlacement?] = [],
+        canvas: PixelSize? = nil
     ) -> BackdropResult? {
         guard !items.isEmpty else { return nil }
         let totalArea = items.reduce(0.0) { $0 + ($1.area > 0 ? $1.area : 0) }
@@ -112,6 +132,18 @@ actor ColorAssist {
         let highlights = percentile(0.92, of: histogram)
         let dark = (median < 0.32) != flipped
 
+        var placed: [(strips: EdgeStrips, photo: String, frame: CGRect)] = []
+        if let canvas, canvas.width > 0, canvas.height > 0 {
+            for (item, placement) in zip(items, placements) {
+                guard let placement, placement.frame.width >= 1, placement.frame.height >= 1 else { continue }
+                placed.append((item.profile.edges, placement.photo, placement.frame))
+            }
+        }
+        let conflict = canvas.map { canvas in
+            EdgeStrips.conflict(placed.map { ($0.strips, $0.frame) }, canvas: canvas)
+        } ?? 0
+        let keepChroma = 1 - 0.7 * conflict
+
         let castChroma = (castA * castA + castB * castB).squareRoot()
         let castHue = OKLab(l: 0.5, a: castA, b: castB).hueDegrees
         let neutral = castChroma < 0.004
@@ -126,7 +158,7 @@ actor ColorAssist {
         let glowOpacity: Double
         if dark {
             let l = min(0.25, max(0.16, shadows + 0.11))
-            let chroma = neutral ? 0 : min(0.020, max(0.005, 0.45 * castChroma + 0.003))
+            let chroma = neutral ? 0 : min(0.020, max(0.005, 0.45 * castChroma + 0.003)) * keepChroma
             lit = OKLab(lightness: l + 0.03, chroma: chroma * 0.95, hueDegrees: hue)
             base = OKLab(lightness: l, chroma: chroma, hueDegrees: hue)
             deep = OKLab(lightness: max(0.09, l - 0.05), chroma: chroma * 1.1, hueDegrees: hue)
@@ -134,7 +166,7 @@ actor ColorAssist {
             glowOpacity = 0.22
         } else {
             let l = min(0.965, max(0.935, highlights + 0.02))
-            let chroma = neutral ? 0 : min(0.024, max(0.006, 0.55 * castChroma + 0.004))
+            let chroma = neutral ? 0 : min(0.024, max(0.006, 0.55 * castChroma + 0.004)) * keepChroma
             lit = OKLab(lightness: min(0.985, l + 0.018), chroma: chroma * 0.7, hueDegrees: hue)
             base = OKLab(lightness: l, chroma: chroma, hueDegrees: hue)
             deep = OKLab(lightness: l - 0.035, chroma: chroma * 1.15, hueDegrees: hue)
@@ -142,10 +174,29 @@ actor ColorAssist {
             glowOpacity = 0.4
         }
 
+        let light: CanvasBackdrop.SmartLight? = placed.isEmpty ? nil : CanvasBackdrop.SmartLight(
+            dark: dark,
+            reach: 0.2,
+            strength: 0.9,
+            harmony: 0.15,
+            seam: 0.85,
+            conflict: conflict,
+            keyHue: neutral ? nil : castHue,
+            sources: placed.prefix(16).map { item in
+                CanvasBackdrop.SmartLight.Source(
+                    photo: item.photo,
+                    top: item.strips.top.map(\.srgb),
+                    bottom: item.strips.bottom.map(\.srgb),
+                    left: item.strips.left.map(\.srgb),
+                    right: item.strips.right.map(\.srgb)
+                )
+            }
+        )
         let backdrop = CanvasBackdrop(
             stops: [lit.srgb, base.srgb, deep.srgb],
             angle: 62 * .pi / 180,
-            blobs: [CanvasBackdrop.MeshBlob(x: 0.2, y: 0.04, radius: 1.0, color: glow.srgb, opacity: glowOpacity)]
+            blobs: [CanvasBackdrop.MeshBlob(x: 0.2, y: 0.04, radius: 1.0, color: glow.srgb, opacity: glowOpacity)],
+            light: light
         )
         return BackdropResult(color: base.srgb, backdrop: backdrop)
     }
@@ -364,7 +415,8 @@ actor ColorAssist {
             lightness: lightness.map { $0 / pixelCount },
             castA: cast.a,
             castB: cast.b,
-            castWeight: cast.weight / pixelCount
+            castWeight: cast.weight / pixelCount,
+            edges: EdgeStrips.sample(image) ?? .uniform(OKLab(l: 0.5, a: cast.a, b: cast.b))
         )
     }
 
@@ -419,7 +471,8 @@ actor ColorAssist {
             }(),
             castA: cast.a,
             castB: cast.b,
-            castWeight: cast.weight
+            castWeight: cast.weight,
+            edges: .uniform(lab)
         )
     }
 

@@ -7,6 +7,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import local.collage.workspace.composition.BackgroundColor
 import local.collage.workspace.imaging.PreviewImageCache
+import local.collage.workspace.layout.PixelSize
+import local.collage.workspace.layout.RectD
 import local.collage.workspace.pairingassist.NearDuplicate
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.coroutineContext
@@ -21,6 +23,8 @@ class ColorAssistEngine(
     data class Contribution(
         val assetId: String,
         val area: Double,
+        /** The photo's frame on the canvas (pixels, top-left origin); with it 智能填充 adds edge light. */
+        val frame: RectD? = null,
     )
 
     private val profileCache = ConcurrentHashMap<String, SoftBackgroundMath.PhotoProfile>()
@@ -49,7 +53,7 @@ class ColorAssistEngine(
 
         val (profile, signature) = withContext(Dispatchers.Default) {
             val scaled = Bitmap.createScaledBitmap(bitmap, 48, 48, true)
-            try {
+            val analysis = try {
                 val pixels = IntArray(48 * 48)
                 scaled.getPixels(pixels, 0, 48, 0, 0, 48, 48)
                 SoftBackgroundMath.analyzeArgbPixels(pixels) to NearDuplicate.signature(pixels, 48, 48)
@@ -58,6 +62,19 @@ class ColorAssistEngine(
                     scaled.recycle()
                 }
             }
+            // Edge strips need the photo's real aspect, so they come from a second 96 px thumbnail.
+            val (edgeW, edgeH) = EdgeStrips.thumbnailSize(bitmap.width, bitmap.height)
+            val edgeBitmap = Bitmap.createScaledBitmap(bitmap, edgeW, edgeH, true)
+            val edges = try {
+                val pixels = IntArray(edgeW * edgeH)
+                edgeBitmap.getPixels(pixels, 0, edgeW, 0, 0, edgeW, edgeH)
+                EdgeStrips.sample(pixels, edgeW, edgeH)
+            } finally {
+                if (edgeBitmap !== bitmap && !edgeBitmap.isRecycled) {
+                    edgeBitmap.recycle()
+                }
+            }
+            analysis.first?.copy(edges = edges) to analysis.second
         }
         if (profile == null) return null
 
@@ -74,6 +91,7 @@ class ColorAssistEngine(
     suspend fun adaptiveBackdrop(
         contributions: List<Contribution>,
         flipped: Boolean,
+        canvas: PixelSize? = null,
     ): SoftBackgroundMath.BackdropResult? {
         if (contributions.isEmpty()) return null
         val weighted = ArrayList<SoftBackgroundMath.WeightedProfile>(contributions.size)
@@ -82,7 +100,10 @@ class ColorAssistEngine(
             val profile = profileOf(item.assetId) ?: return null
             weighted.add(SoftBackgroundMath.WeightedProfile(profile = profile, area = item.area))
         }
-        return SoftBackgroundMath.adaptiveBackdrop(weighted, flipped)
+        val placements = contributions.map { item ->
+            item.frame?.let { SoftBackgroundMath.LightPlacement(photo = item.assetId, frame = it) }
+        }
+        return SoftBackgroundMath.adaptiveBackdrop(weighted, flipped, placements, canvas)
     }
 
     /**

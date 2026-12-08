@@ -4,6 +4,7 @@ struct PhotoBackgroundControl: View {
     let photoIDs: [URL]
     let canGenerate: Bool
     let isActive: Bool
+    let canvasSize: PixelSize
     let resolveContributions: () -> [ColorAssist.Contribution]
     let colors: ColorAssist
     let apply: (ColorAssist.BackdropResult) -> Void
@@ -16,14 +17,14 @@ struct PhotoBackgroundControl: View {
         Button {
             generate()
         } label: {
-            Label(task == nil ? "柔和底色" : "生成中…", systemImage: "wand.and.stars")
+            Label(task == nil ? "智能填充" : "生成中…", systemImage: "wand.and.stars")
                 .foregroundStyle(isActive ? Color.accentColor : .primary)
                 .frame(maxWidth: .infinity)
         }
         .controlSize(.small)
         .disabled(!canGenerate || task != nil)
         .help(helpText)
-        .accessibilityLabel(isActive ? "切换柔和底色深浅" : "从照片生成柔和渐变底色")
+        .accessibilityLabel(isActive ? "切换智能填充深浅" : "从照片智能填充背景")
         .accessibilityAddTraits(isActive ? .isSelected : [])
         .accessibilityIdentifier("averageBackground")
         .onChange(of: photoIDs) { invalidate() }
@@ -33,9 +34,9 @@ struct PhotoBackgroundControl: View {
     private var helpText: String {
         if failed { return "无法读取画布上的照片" }
         if !canGenerate {
-            return !photoIDs.isEmpty ? "无法读取画布上的照片" : "放入照片后可生成柔和底色"
+            return !photoIDs.isEmpty ? "无法读取画布上的照片" : "放入照片后可使用智能填充"
         }
-        return isActive ? "再点一次切换浅色与深色渐变" : "按画面主色生成柔和渐变底色"
+        return isActive ? "再点一次切换浅色与深色渐变" : "按照片的色调和边缘颜色智能填充背景"
     }
 
     private func generate() {
@@ -47,7 +48,7 @@ struct PhotoBackgroundControl: View {
         failed = false
         let variant = isActive ? !flipped : false
         task = Task {
-            let generated = await colors.adaptiveBackdrop(weighted: items, flipped: variant)
+            let generated = await colors.adaptiveBackdrop(weighted: items, canvas: canvasSize, flipped: variant)
             guard !Task.isCancelled else { return }
             if let generated {
                 flipped = variant

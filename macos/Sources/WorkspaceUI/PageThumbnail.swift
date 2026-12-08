@@ -15,6 +15,7 @@ struct PageThumbnail: View {
                 color: state.background(for: page),
                 backdrop: state.backdrop(for: page),
                 canvasSize: state.canvas,
+                lightFrames: state.backdrop(for: page)?.lightFrames(page: page, placements: placements) ?? [],
                 material: state.material,
                 strength: state.textureStrength,
                 canvasScale: scale

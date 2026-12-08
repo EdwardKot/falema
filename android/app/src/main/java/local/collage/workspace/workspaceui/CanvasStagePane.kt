@@ -158,6 +158,8 @@ internal fun CanvasStagePane(
                     strength = snapshot.textureStrength,
                     elevation = 16.dp,
                     canvasScale = scale,
+                    canvasSize = snapshot.canvas,
+                    lightFrames = snapshot.backdropFor(page)?.lightFrames(page, placements).orEmpty(),
                     modifier = Modifier
                         .size(width = displayWdp, height = displayHdp)
                         .photoDragPaper(dragSession, page.id)

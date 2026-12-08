@@ -192,10 +192,10 @@ class CompositionStore(
         }
     }
 
-    /** Gives one page a background derived from its own photos (eyedropper or 柔和底色). */
+    /** Gives one page a background derived from its own photos (eyedropper or 智能填充). */
     fun setPhotoBackground(background: PhotoBackground, pageId: String) {
         if (!background.isValid || current.page(pageId)?.hasPhotos != true) return
-        edit(if (background.backdrop == null) "取色背景" else "柔和底色") { state ->
+        edit(if (background.backdrop == null) "取色背景" else "智能填充") { state ->
             state.withUpdatedPage(pageId) { it.copy(photoBackground = background) }
         }
     }

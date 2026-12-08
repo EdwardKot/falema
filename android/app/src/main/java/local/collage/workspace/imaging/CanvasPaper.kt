@@ -12,6 +12,8 @@ import android.graphics.Shader
 import local.collage.workspace.composition.BackgroundColor
 import local.collage.workspace.composition.CanvasBackdrop
 import local.collage.workspace.composition.CanvasMaterial
+import local.collage.workspace.layout.PixelSize
+import local.collage.workspace.layout.RectD
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -80,13 +82,18 @@ object CanvasPaper {
         strength: Double,
         backdrop: CanvasBackdrop? = null,
         textureScale: Float = 1f,
+        canvasSize: PixelSize? = null,
+        lightFrames: List<RectD?> = emptyList(),
+        backdropMaxPixels: Int = BackdropPainter.PREVIEW_MAX_PIXELS,
     ) {
         val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = background.toAndroidColorInt()
             style = Paint.Style.FILL
         }
         canvas.drawRect(bounds, bgPaint)
-        if (backdrop != null) BackdropPainter.draw(canvas, bounds, backdrop)
+        if (backdrop != null) {
+            BackdropPainter.draw(canvas, bounds, backdrop, canvasSize, lightFrames, backdropMaxPixels)
+        }
 
         val alpha = strength.coerceIn(0.0, 1.0)
         val tile = textureBitmap(material)

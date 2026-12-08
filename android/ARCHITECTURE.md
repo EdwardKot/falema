@@ -72,7 +72,7 @@
 
 ### 2.7 端侧取色与后续智能配对
 
-- **`ColorAssist`**：基于低分辨率软件缩略图（如长边 $\le 160\text{ px}$）在 `Dispatchers.Default` 计算主色、柔和底色与色系分类，零额外依赖。
+- **`ColorAssist`**：基于低分辨率软件缩略图（如长边 $\le 160\text{ px}$）在 `Dispatchers.Default` 计算主色、智能填充底色与色系分类，零额外依赖。
 - **`PairingAssist`（后续阶段）**：优先评估系统端侧视觉能力（LiteRT / ML Kit Image Labeling & Face Detection，或动态模块按需下发），严禁将数十 MB 的离线视觉模型直接塞进首版基础 APK。
 
 ### 2.8 手动应用更新（零新增第三方依赖）

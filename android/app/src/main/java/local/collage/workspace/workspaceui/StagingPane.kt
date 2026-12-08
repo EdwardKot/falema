@@ -388,6 +388,8 @@ internal fun MiniPagePreview(
         backdrop = snapshot.backdropFor(page),
         material = snapshot.material,
         strength = snapshot.textureStrength,
+        canvasSize = snapshot.canvas,
+        lightFrames = snapshot.backdropFor(page)?.lightFrames(page, placements).orEmpty(),
         elevation = 2.dp,
         cornerRadius = 2.dp,
         modifier = modifier

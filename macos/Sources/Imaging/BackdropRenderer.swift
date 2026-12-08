@@ -6,6 +6,8 @@ import os
 /// 1. A linear gradient along `spec.angle`, its stops interpolated in OKLab so midtones stay clean.
 /// 2. Soft radial light glows with a Gaussian-like falloff.
 ///
+/// 3. 智能填充's edge light (`SmartLightField`) when the spec carries one and its photos are placed.
+///
 /// No noise, grain, flow field or vignette is ever drawn. Thread-safe and byte-bounded via `NSCache`,
 /// so preview, thumbnails, SDR export and HDR export share identical pixels.
 enum BackdropRenderer {
@@ -16,11 +18,14 @@ enum BackdropRenderer {
         let spec: CanvasBackdrop
         let width: Int
         let height: Int
+        /// Light source frames rounded to whole canvas pixels (−1 for a missing photo).
+        let frames: [Int]
 
-        init(spec: CanvasBackdrop, width: Int, height: Int) {
+        init(spec: CanvasBackdrop, width: Int, height: Int, frames: [Int]) {
             self.spec = spec
             self.width = width
             self.height = height
+            self.frames = frames
         }
 
         override var hash: Int {
@@ -28,12 +33,13 @@ enum BackdropRenderer {
             hasher.combine(spec)
             hasher.combine(width)
             hasher.combine(height)
+            hasher.combine(frames)
             return hasher.finalize()
         }
 
         override func isEqual(_ object: Any?) -> Bool {
             guard let other = object as? CacheKey else { return false }
-            return width == other.width && height == other.height && spec == other.spec
+            return width == other.width && height == other.height && frames == other.frames && spec == other.spec
         }
     }
 
@@ -46,14 +52,24 @@ enum BackdropRenderer {
 
     private static let cache = OSAllocatedUnfairLock(initialState: CacheBox())
 
-    static func image(for spec: CanvasBackdrop, canvasSize: PixelSize, maxPixels: Int) -> CGImage? {
+    /// `lightFrames` are the photo frames of `spec.light`'s sources (canvas pixels, top-left origin),
+    /// as `CanvasBackdrop.lightFrames(page:placements:)` resolves them; omit them for a plain mat.
+    static func image(
+        for spec: CanvasBackdrop, canvasSize: PixelSize, maxPixels: Int, lightFrames: [CGRect?] = []
+    ) -> CGImage? {
         guard spec.isValid, canvasSize.width > 0, canvasSize.height > 0, maxPixels > 0 else { return nil }
         let target = targetSize(for: canvasSize, maxPixels: maxPixels)
-        let key = CacheKey(spec: spec, width: target.width, height: target.height)
+        let frames = spec.light == nil ? [] : lightFrames.flatMap { frame -> [Int] in
+            guard let frame else { return [-1] }
+            return [frame.minX, frame.minY, frame.width, frame.height].map { Int($0.rounded()) }
+        }
+        let key = CacheKey(spec: spec, width: target.width, height: target.height, frames: frames)
         if let hit = cache.withLock({ $0.storage.object(forKey: key) }) {
             return hit
         }
-        guard let rendered = render(spec: spec, width: target.width, height: target.height) else { return nil }
+        guard let rendered = render(
+            spec: spec, width: target.width, height: target.height, canvas: canvasSize, lightFrames: lightFrames
+        ) else { return nil }
         let cost = rendered.bytesPerRow * rendered.height
         cache.withLock { $0.storage.setObject(rendered, forKey: key, cost: cost) }
         return rendered
@@ -69,13 +85,20 @@ enum BackdropRenderer {
         )
     }
 
-    private static func render(spec: CanvasBackdrop, width: Int, height: Int) -> CGImage? {
+    private static func render(
+        spec: CanvasBackdrop, width: Int, height: Int, canvas: PixelSize, lightFrames: [CGRect?]
+    ) -> CGImage? {
         guard let space = CGColorSpace(name: CGColorSpace.sRGB),
               let context = CGContext(
                 data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
                 bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.noneSkipLast.rawValue
               ) else { return nil }
         draw(spec, in: context, size: CGSize(width: width, height: height), space: space)
+        if let field = SmartLightField(spec: spec, frames: lightFrames, canvas: canvas), let data = context.data {
+            field.apply(
+                to: data.assumingMemoryBound(to: UInt8.self), width: width, height: height, bytesPerRow: context.bytesPerRow
+            )
+        }
         return context.makeImage()
     }
 

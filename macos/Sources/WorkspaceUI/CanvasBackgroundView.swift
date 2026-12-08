@@ -4,6 +4,8 @@ struct CanvasBackgroundView: View {
     let color: BackgroundColor
     var backdrop: CanvasBackdrop? = nil
     var canvasSize: PixelSize = PixelSize(width: 1440, height: 1920)
+    /// Frames of the backdrop's light sources (see `CanvasBackdrop.lightFrames`).
+    var lightFrames: [CGRect?] = []
     let material: CanvasMaterial
     let strength: Double
     /// Display-point scale relative to output canvas pixels so tiled paper grain
@@ -16,7 +18,8 @@ struct CanvasBackgroundView: View {
                let image = BackdropRenderer.image(
                 for: backdrop,
                 canvasSize: canvasSize,
-                maxPixels: BackdropRenderer.previewMaxPixels
+                maxPixels: BackdropRenderer.previewMaxPixels,
+                lightFrames: lightFrames
                ) {
                 Image(decorative: image, scale: 1)
                     .resizable()

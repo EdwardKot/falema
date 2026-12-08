@@ -524,7 +524,7 @@ class WorkspaceController(
         val contributions = page.slots.zip(placements).mapNotNull { (slot, placement) ->
             val assetId = slot.assetId ?: return@mapNotNull null
             val area = placement.image?.area ?: placement.slot.area
-            ColorAssistEngine.Contribution(assetId = assetId, area = area)
+            ColorAssistEngine.Contribution(assetId = assetId, area = area, frame = placement.image)
         }
         if (contributions.isEmpty()) return
 
@@ -534,9 +534,10 @@ class WorkspaceController(
         colorJob = scope.launch {
             try {
                 // First tap gives the set's natural mat; tapping again while one shows swaps light/deep.
-                val natural = colorAssist.adaptiveBackdrop(contributions, flipped = false) ?: return@launch
+                val natural = colorAssist.adaptiveBackdrop(contributions, flipped = false, canvas = snap.canvas)
+                    ?: return@launch
                 val result = if (current != null && natural.backdrop == current) {
-                    colorAssist.adaptiveBackdrop(contributions, flipped = true) ?: return@launch
+                    colorAssist.adaptiveBackdrop(contributions, flipped = true, canvas = snap.canvas) ?: return@launch
                 } else {
                     natural
                 }

@@ -65,6 +65,7 @@ struct CanvasPane: View {
                     color: pageBackground,
                     backdrop: snapshot.backdrop(for: page),
                     canvasSize: canvas,
+                    lightFrames: snapshot.backdrop(for: page)?.lightFrames(page: page, placements: placements) ?? [],
                     material: snapshot.material,
                     strength: snapshot.textureStrength,
                     canvasScale: scale

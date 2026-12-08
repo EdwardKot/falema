@@ -642,7 +642,7 @@ fun InspectorPane(
                         )
                     }
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("柔和底色", style = MaterialTheme.typography.labelSmall)
+                    Text("智能填充", style = MaterialTheme.typography.labelSmall)
                 }
 
                 // Eyedropper toggle

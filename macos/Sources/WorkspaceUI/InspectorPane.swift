@@ -133,11 +133,12 @@ struct InspectorPane: View {
                             photoIDs: photoIDs,
                             canGenerate: hasReadablePhoto,
                             isActive: activeBackdrop != nil,
+                            canvasSize: composition.snapshot.canvas,
                             resolveContributions: {
                                 let placements = sourcePage.placements(in: composition.snapshot, assets: assets)
                                 return zip(sourcePage.slots, placements).compactMap { slot, placement in
                                     guard let assetID = slot.assetID, let asset = assets[assetID], let rect = placement.image else { return nil }
-                                    return ColorAssist.Contribution(asset: asset, area: Double(rect.width * rect.height))
+                                    return ColorAssist.Contribution(asset: asset, area: Double(rect.width * rect.height), frame: rect)
                                 }
                             },
                             colors: colors

@@ -6,6 +6,7 @@ import local.collage.workspace.layout.FreePhotoFrame
 import local.collage.workspace.layout.PageLayout
 import local.collage.workspace.layout.PageTemplate
 import local.collage.workspace.layout.PixelSize
+import local.collage.workspace.layout.RectD
 import java.util.UUID
 
 @Serializable
@@ -48,7 +49,68 @@ data class CanvasBackdrop(
     val stops: List<BackgroundColor>,
     val angle: Double,
     val blobs: List<Glow> = emptyList(),
+    /** Edge light over the gradient (智能填充); null for a plain gallery mat and older projects. */
+    val light: SmartLight? = null,
 ) {
+    /**
+     * 智能填充's position-aware light (Ambilight-like): each photo's edge colours spill into the
+     * margin around it. Only colours are stored; photo frames are resolved at render time from the
+     * page's current layout, so margins and gaps can change without sampling again.
+     * Same fields as macOS `CanvasBackdrop.SmartLight`.
+     */
+    @Serializable
+    data class SmartLight(
+        /** Light added to a dark wall, or colour reflected onto light paper. */
+        val dark: Boolean,
+        /** Light falloff sigma in units of the canvas's shorter side. */
+        val reach: Double,
+        val strength: Double,
+        /** How far light hues lean toward [keyHue] when the photos agree (scaled by `1 - conflict`). */
+        val harmony: Double,
+        /** How strongly clashing lights recede where they meet, letting the mat show through. */
+        val seam: Double,
+        /** 0..1 colour clash between neighbouring photos' edges, measured when generated. */
+        val conflict: Double,
+        /** The set's grade hue in OKLab degrees; null for neutral sets. */
+        val keyHue: Double? = null,
+        val sources: List<Source>,
+    ) {
+        /** One photo's edge strip: segment colours along each side, top-left to bottom-right. */
+        @Serializable
+        data class Source(
+            /** Asset id of the photo the strip was sampled from; unmatched sources are skipped. */
+            val photo: String,
+            val top: List<BackgroundColor>,
+            val bottom: List<BackgroundColor>,
+            val left: List<BackgroundColor>,
+            val right: List<BackgroundColor>,
+        ) {
+            val isValid: Boolean
+                get() = listOf(top, bottom, left, right).all { strip -> strip.size in 2..32 && strip.all { it.isValid } }
+        }
+
+        val isValid: Boolean
+            get() = listOf(reach, strength, harmony, seam, conflict).all { it.isFinite() } &&
+                reach in 0.02..0.5 && strength in 0.0..1.0 && harmony in 0.0..1.0 &&
+                seam in 0.0..1.0 && conflict in 0.0..1.0 && (keyHue?.isFinite() ?: true) &&
+                sources.size <= 16 && sources.all { it.isValid }
+    }
+
+    /**
+     * Each light source's photo frame on [page] (canvas pixels, top-left origin), matched by photo
+     * identity; null where that photo is no longer placed.
+     */
+    fun lightFrames(page: CollagePage, placements: List<PageLayout.Placement>): List<RectD?> {
+        val light = light ?: return emptyList()
+        val frames = HashMap<String, RectD>()
+        page.slots.zip(placements).forEach { (slot, placement) ->
+            val id = slot.assetId ?: return@forEach
+            val image = placement.image ?: return@forEach
+            frames[id] = image
+        }
+        return light.sources.map { frames[it.photo] }
+    }
+
     /** Radial light pool; position normalized to the canvas, radius in units of its shorter side. */
     @Serializable
     data class Glow(
@@ -66,11 +128,11 @@ data class CanvasBackdrop(
 
     val isValid: Boolean
         get() = stops.size in 2..6 && stops.all { it.isValid } && angle.isFinite() &&
-            blobs.size <= 8 && blobs.all { it.isValid }
+            blobs.size <= 8 && blobs.all { it.isValid } && light?.isValid != false
 }
 
 /**
- * A background taken from one page's own photos: the eyedropper colour, or 柔和底色 (its muted solid
+ * A background taken from one page's own photos: the eyedropper colour, or 智能填充 (its muted solid
  * fallback plus the gradient). It belongs to that set of photos, so a new set starts on the
  * composition's base [CompositionSnapshot.background] instead of inheriting the previous set's colours.
  */

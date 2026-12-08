@@ -86,10 +86,10 @@ final class Composition {
         }
     }
 
-    /// Gives one page a background derived from its own photos (eyedropper or 柔和底色).
+    /// Gives one page a background derived from its own photos (eyedropper or 智能填充).
     func setPhotoBackground(_ background: PhotoBackground, page: UUID, undo: UndoManager?) {
         guard background.isValid, snapshot.page(page)?.hasPhotos == true else { return }
-        edit(background.backdrop == nil ? "取色背景" : "柔和底色", undo: undo) {
+        edit(background.backdrop == nil ? "取色背景" : "智能填充", undo: undo) {
             $0.updatePage(page) { $0.photoBackground = background }
         }
     }

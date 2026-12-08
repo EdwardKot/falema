@@ -14,7 +14,7 @@ struct BackgroundColor: Codable, Equatable, Hashable, Sendable {
     }
 }
 
-/// A background taken from one page's own photos: the eyedropper colour, or 柔和底色 (its muted
+/// A background taken from one page's own photos: the eyedropper colour, or 智能填充 (its muted
 /// solid fallback plus the gradient). It belongs to that set of photos, so a new set starts on the
 /// composition's base `background` instead of inheriting the previous set's colours.
 struct PhotoBackground: Codable, Hashable, Sendable {
@@ -72,7 +72,7 @@ struct CompositionSnapshot: Equatable, Codable, Sendable {
     /// Base background chosen with the swatches or colour picker; pages without a
     /// `photoBackground` use it.
     var background: BackgroundColor
-    /// Projects saved before v0.0.21 kept one 柔和底色 for every page. Read only so that
+    /// Projects saved before v0.0.21 kept one 智能填充 for every page. Read only so that
     /// `migrateLegacyBackdrop()` can hand it to the pages; never written again.
     private(set) var legacyBackdrop: CanvasBackdrop? = nil
     var preservesHDR = true

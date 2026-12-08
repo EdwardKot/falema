@@ -25,6 +25,8 @@ import local.collage.workspace.composition.CanvasBackdrop
 import local.collage.workspace.composition.CanvasMaterial
 import local.collage.workspace.designsystem.WorkspaceTokens
 import local.collage.workspace.imaging.CanvasPaper
+import local.collage.workspace.layout.PixelSize
+import local.collage.workspace.layout.RectD
 
 fun BackgroundColor.toComposeColor(): Color = Color(
     red = red.toFloat().coerceIn(0f, 1f),
@@ -48,6 +50,9 @@ fun PaperCanvasSurface(
     elevation: Dp = 14.dp,
     cornerRadius: Dp = 2.dp,
     canvasScale: Float = 1f,
+    /** Output canvas size and the backdrop's light-source frames (see [CanvasBackdrop.lightFrames]). */
+    canvasSize: PixelSize? = null,
+    lightFrames: List<RectD?> = emptyList(),
     content: @Composable BoxScope.() -> Unit = {},
 ) {
     val isDarkTheme = isSystemInDarkTheme()
@@ -96,6 +101,8 @@ fun PaperCanvasSurface(
                         strength = strength,
                         backdrop = backdrop,
                         textureScale = canvasScale,
+                        canvasSize = canvasSize,
+                        lightFrames = lightFrames,
                     )
                 }
             }

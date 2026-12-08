@@ -41,8 +41,12 @@ enum PageRasterizer {
               ) else { throw RasterizationError.canvas }
         let bounds = CGRect(x: 0, y: 0, width: canvas.width, height: canvas.height)
         let background = safeState.background(for: page)
+        let placements = page.placements(in: safeState, assets: assets)
         let backdropImage = safeState.backdrop(for: page).flatMap {
-            BackdropRenderer.image(for: $0, canvasSize: canvas, maxPixels: BackdropRenderer.exportMaxPixels)
+            BackdropRenderer.image(
+                for: $0, canvasSize: canvas, maxPixels: BackdropRenderer.exportMaxPixels,
+                lightFrames: $0.lightFrames(page: page, placements: placements)
+            )
         }
         context.interpolationQuality = .high
         if let backdropImage {
@@ -62,7 +66,6 @@ enum PageRasterizer {
         guard page.slots.compactMap(\.assetID).allSatisfy({ assets[$0] != nil }) else {
             throw RasterizationError.missingSource
         }
-        let placements = page.placements(in: safeState, assets: assets)
         var layers: [Layer] = []
         for (slot, placement) in zip(page.slots, placements) {
             try Task.checkCancellation()

@@ -2,6 +2,8 @@ package local.collage.workspace.colorassist
 
 import local.collage.workspace.composition.BackgroundColor
 import local.collage.workspace.composition.CanvasBackdrop
+import local.collage.workspace.layout.PixelSize
+import local.collage.workspace.layout.RectD
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -42,11 +44,19 @@ object SoftBackgroundMath {
         val castB: Double,
         /** How much of the photo counted toward the cast (0..1). */
         val castWeight: Double,
+        /** Edge strips for 智能填充's light; [ColorAssistEngine] samples them from an aspect-correct thumbnail. */
+        val edges: EdgeStrips,
     )
 
     data class WeightedProfile(
         val profile: PhotoProfile,
         val area: Double,
+    )
+
+    /** Where one analysed photo sits, so its edge light can be anchored to it. */
+    data class LightPlacement(
+        val photo: String,
+        val frame: RectD,
     )
 
     data class BackdropResult(
@@ -65,8 +75,16 @@ object SoftBackgroundMath {
      * 2. Light mat sits just above the photos' highlights; dark mat sits just above their shadows.
      *    Low-key sets default dark; [flipped] swaps.
      * 3. One hue only, very low chroma, a gentle light fall-off and one soft glow.
+     * 4. 智能填充: with [placements] (aligned with [items]) and [canvas], each placed photo's edge colours
+     *    spill into the margin around it as light ([CanvasBackdrop.SmartLight]). The more neighbouring
+     *    photos clash, the more neutral the mat (−70 % chroma at full clash).
      */
-    fun adaptiveBackdrop(items: List<WeightedProfile>, flipped: Boolean = false): BackdropResult? {
+    fun adaptiveBackdrop(
+        items: List<WeightedProfile>,
+        flipped: Boolean = false,
+        placements: List<LightPlacement?> = emptyList(),
+        canvas: PixelSize? = null,
+    ): BackdropResult? {
         if (items.isEmpty()) return null
         val totalArea = items.sumOf { if (it.area > 0.0 && it.area.isFinite()) it.area else 0.0 }
         val histogram = DoubleArray(LIGHTNESS_BINS)
@@ -92,6 +110,16 @@ object SoftBackgroundMath {
         val highlights = percentile(0.92, histogram)
         val dark = (median < 0.32) != flipped
 
+        val placed = ArrayList<Pair<String, EdgeStrips.Placed>>()
+        if (canvas != null && canvas.width > 0 && canvas.height > 0) {
+            items.zip(placements).forEach { (item, placement) ->
+                if (placement == null || placement.frame.width < 1 || placement.frame.height < 1) return@forEach
+                placed += placement.photo to EdgeStrips.Placed(item.profile.edges, placement.frame)
+            }
+        }
+        val conflict = if (canvas != null) EdgeStrips.conflict(placed.map { it.second }, canvas) else 0.0
+        val keepChroma = 1 - 0.7 * conflict
+
         val castChroma = sqrt(castA * castA + castB * castB)
         val castHue = OkLab(0.5, castA, castB).hueDegrees
         val neutral = castChroma < 0.004
@@ -106,7 +134,7 @@ object SoftBackgroundMath {
         val glowOpacity: Double
         if (dark) {
             val l = (shadows + 0.11).coerceIn(0.16, 0.25)
-            val chroma = if (neutral) 0.0 else (0.45 * castChroma + 0.003).coerceIn(0.005, 0.020)
+            val chroma = if (neutral) 0.0 else (0.45 * castChroma + 0.003).coerceIn(0.005, 0.020) * keepChroma
             lit = OkLab.lch(l + 0.03, chroma * 0.95, hue)
             base = OkLab.lch(l, chroma, hue)
             deep = OkLab.lch(max(0.09, l - 0.05), chroma * 1.1, hue)
@@ -114,7 +142,7 @@ object SoftBackgroundMath {
             glowOpacity = 0.22
         } else {
             val l = (highlights + 0.02).coerceIn(0.935, 0.965)
-            val chroma = if (neutral) 0.0 else (0.55 * castChroma + 0.004).coerceIn(0.006, 0.024)
+            val chroma = if (neutral) 0.0 else (0.55 * castChroma + 0.004).coerceIn(0.006, 0.024) * keepChroma
             lit = OkLab.lch(min(0.985, l + 0.018), chroma * 0.7, hue)
             base = OkLab.lch(l, chroma, hue)
             deep = OkLab.lch(l - 0.035, chroma * 1.15, hue)
@@ -122,12 +150,31 @@ object SoftBackgroundMath {
             glowOpacity = 0.4
         }
 
+        val light = if (placed.isEmpty()) null else CanvasBackdrop.SmartLight(
+            dark = dark,
+            reach = 0.2,
+            strength = 0.9,
+            harmony = 0.15,
+            seam = 0.85,
+            conflict = conflict,
+            keyHue = if (neutral) null else castHue,
+            sources = placed.take(16).map { (photo, item) ->
+                CanvasBackdrop.SmartLight.Source(
+                    photo = photo,
+                    top = item.strips.top.map { it.srgb },
+                    bottom = item.strips.bottom.map { it.srgb },
+                    left = item.strips.left.map { it.srgb },
+                    right = item.strips.right.map { it.srgb },
+                )
+            },
+        )
         val backdrop = CanvasBackdrop(
             stops = listOf(lit.srgb, base.srgb, deep.srgb),
             angle = 62.0 * PI / 180.0,
             blobs = listOf(
                 CanvasBackdrop.Glow(x = 0.2, y = 0.04, radius = 1.0, color = glow.srgb, opacity = glowOpacity),
             ),
+            light = light,
         )
         return BackdropResult(color = base.srgb, backdrop = backdrop)
     }
@@ -173,6 +220,9 @@ object SoftBackgroundMath {
         var pixelCount = 0.0
         var chromaticWeight = 0.0
         var valueSum = 0.0
+        var labL = 0.0
+        var labA = 0.0
+        var labB = 0.0
         val lightness = DoubleArray(LIGHTNESS_BINS)
         val cast = CastAccumulator()
 
@@ -187,6 +237,9 @@ object SoftBackgroundMath {
             val lab = OkLab.fromSrgb(r, g, b)
             lightness[(lab.l * LIGHTNESS_BINS).toInt().coerceIn(0, LIGHTNESS_BINS - 1)] += alpha
             cast.add(lab, alpha)
+            labL += lab.l * alpha
+            labA += lab.a * alpha
+            labB += lab.b * alpha
             val (h, s, v) = srgbToHsb(r, g, b)
             valueSum += v * alpha
 
@@ -244,6 +297,7 @@ object SoftBackgroundMath {
             castA = cast.a,
             castB = cast.b,
             castWeight = cast.weight / pixelCount,
+            edges = EdgeStrips.uniform(OkLab(labL / pixelCount, labA / pixelCount, labB / pixelCount)),
         )
     }
 

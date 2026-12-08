@@ -1,0 +1,855 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>智能填充 · 光晕延展算法原型</title>
+<style>
+  :root {
+    --bg: #0e0f11;
+    --panel: #16171a;
+    --panel-2: #1c1d21;
+    --line: rgba(255,255,255,.07);
+    --line-2: rgba(255,255,255,.12);
+    --text: #ecebe8;
+    --dim: #9a9894;
+    --faint: #6b6965;
+    --accent: #e9b77a;
+    --hot: #f07a5a;
+    --cool: #7aa7e9;
+    --ok: #9cc98a;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); }
+  body { min-height: 100vh; display: grid; grid-template-rows: auto 1fr; }
+  header {
+    display: flex; align-items: baseline; gap: 16px; padding: 18px 28px 14px;
+    border-bottom: 1px solid var(--line);
+  }
+  header h1 { margin: 0; font-size: 17px; font-weight: 600; letter-spacing: .02em; }
+  header .sub { color: var(--dim); font-size: 13px; }
+  header .tag { margin-left: auto; font-size: 11px; color: var(--faint); letter-spacing: .08em; }
+  main { display: grid; grid-template-columns: 1fr 330px; min-height: 0; }
+  .stage { padding: 26px 28px 40px; overflow: auto; }
+  .trio { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 22px; align-items: start; }
+  .trio.focus { grid-template-columns: minmax(0, 720px); justify-content: center; }
+  .trio.focus figure:not(.active) { display: none; }
+  figure { margin: 0; cursor: zoom-in; }
+  .trio.focus figure { cursor: zoom-out; }
+  figure .frame {
+    position: relative; border-radius: 3px; overflow: hidden;
+    box-shadow: 0 1px 0 rgba(255,255,255,.04) inset, 0 18px 40px -18px rgba(0,0,0,.8), 0 0 0 1px rgba(255,255,255,.05);
+  }
+  figure canvas { display: block; width: 100%; height: auto; }
+  figcaption { margin-top: 12px; display: grid; gap: 3px; }
+  figcaption b { font-size: 13px; font-weight: 600; }
+  figcaption b .pill {
+    font-size: 10px; font-weight: 500; padding: 1px 6px; border-radius: 999px; margin-left: 6px;
+    border: 1px solid var(--line-2); color: var(--dim); vertical-align: 1px;
+  }
+  figcaption span { font-size: 12px; color: var(--dim); line-height: 1.5; }
+  .drop-hint { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none;
+    background: rgba(10,10,12,.55); color: #fff; font-size: 13px; opacity: 0; transition: opacity .15s; }
+  .frame.dragover .drop-hint { opacity: 1; }
+
+  .method { margin-top: 38px; display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 14px; }
+  .method .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 15px 15px; }
+  .method .n { font: 600 11px/1 "SF Mono", ui-monospace, monospace; color: var(--accent); letter-spacing: .06em; }
+  .method h3 { margin: 8px 0 6px; font-size: 13px; font-weight: 600; }
+  .method p { margin: 0; font-size: 12px; line-height: 1.65; color: var(--dim); }
+  .method code { font: 11px "SF Mono", ui-monospace, monospace; color: var(--text); background: rgba(255,255,255,.05); padding: 0 4px; border-radius: 3px; }
+
+  aside { background: var(--panel); border-left: 1px solid var(--line); overflow: auto; padding: 8px 0 30px; }
+  .sec { padding: 14px 20px 16px; border-bottom: 1px solid var(--line); }
+  .sec:last-child { border-bottom: 0; }
+  .sec h2 { margin: 0 0 11px; font-size: 11px; font-weight: 600; color: var(--faint); letter-spacing: .1em; }
+  .chips { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .chip {
+    appearance: none; border: 1px solid var(--line-2); background: var(--panel-2); color: var(--text);
+    border-radius: 8px; padding: 8px 10px; text-align: left; cursor: pointer; display: grid; gap: 2px;
+    font: inherit; transition: border-color .15s, background .15s;
+  }
+  .chip:hover { border-color: rgba(255,255,255,.22); }
+  .chip.on { border-color: var(--accent); background: rgba(233,183,122,.08); }
+  .chip b { font-size: 12px; font-weight: 600; }
+  .chip i { font-style: normal; font-size: 11px; color: var(--dim); }
+  .seg { display: flex; background: var(--panel-2); border: 1px solid var(--line-2); border-radius: 8px; padding: 2px; }
+  .seg button {
+    flex: 1; appearance: none; border: 0; background: transparent; color: var(--dim); font: inherit; font-size: 12px;
+    padding: 6px 4px; border-radius: 6px; cursor: pointer;
+  }
+  .seg button.on { background: rgba(255,255,255,.1); color: var(--text); }
+  .row { display: grid; grid-template-columns: 74px 1fr 38px; align-items: center; gap: 10px; margin-top: 10px; }
+  .row label { font-size: 12px; color: var(--dim); }
+  .row output { font: 11px "SF Mono", ui-monospace, monospace; color: var(--dim); text-align: right; }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  .toggle { display: flex; align-items: center; justify-content: space-between; margin-top: 10px; font-size: 12px; color: var(--dim); }
+  .toggle input { accent-color: var(--accent); }
+  .uploads { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 8px; }
+  .uploads label {
+    border: 1px dashed var(--line-2); border-radius: 8px; padding: 8px; font-size: 11.5px; color: var(--dim);
+    text-align: center; cursor: pointer;
+  }
+  .uploads label:hover { color: var(--text); border-color: rgba(255,255,255,.25); }
+  .uploads input { display: none; }
+  .hint { margin-top: 8px; font-size: 11px; color: var(--faint); line-height: 1.5; }
+
+  .meter { height: 6px; border-radius: 3px; background: rgba(255,255,255,.07); overflow: hidden; margin: 4px 0 6px; }
+  .meter div { height: 100%; border-radius: 3px; background: linear-gradient(90deg, var(--ok), var(--accent) 55%, var(--hot)); transition: width .25s; }
+  .kv { display: flex; justify-content: space-between; font-size: 12px; color: var(--dim); }
+  .kv b { color: var(--text); font-weight: 600; }
+  .leds { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+  .leds figure { cursor: default; }
+  .leds canvas { width: 100%; height: auto; display: block; }
+  .leds figcaption { margin-top: 4px; font-size: 11px; color: var(--dim); font-family: "SF Mono", ui-monospace, monospace; }
+  .decisions { margin: 12px 0 0; padding: 0; list-style: none; display: grid; gap: 8px; }
+  .decisions li { font-size: 12px; line-height: 1.55; color: var(--dim); padding-left: 12px; position: relative; }
+  .decisions li::before { content: ""; position: absolute; left: 0; top: .62em; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
+  .decisions li b { color: var(--text); font-weight: 600; }
+
+  @media (max-width: 1180px) {
+    main { grid-template-columns: 1fr; }
+    aside { border-left: 0; border-top: 1px solid var(--line); }
+    .method { grid-template-columns: 1fr 1fr; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>智能填充</h1>
+  <span class="sub">Ambilight 式光晕延展 × 画廊卡纸 · 算法原型</span>
+  <span class="tag">点任一画布放大 · 拖照片到画布上替换</span>
+</header>
+<main>
+  <section class="stage">
+    <div class="trio" id="trio">
+      <figure data-variant="mat">
+        <div class="frame"><canvas></canvas><div class="drop-hint">松手替换这张照片</div></div>
+        <figcaption><b>现版 · 画廊卡纸<span class="pill">v0.0.21</span></b><span>按整组照片的色偏和明度给一块同色调卡纸，位置无关。</span></figcaption>
+      </figure>
+      <figure data-variant="dark">
+        <div class="frame"><canvas></canvas><div class="drop-hint">松手替换这张照片</div></div>
+        <figcaption><b>智能填充 · 深<span class="pill">光晕</span></b><span>照片像亮着的屏幕，边缘的光从背后溢到深色墙面上（加色）。</span></figcaption>
+      </figure>
+      <figure data-variant="light">
+        <div class="frame"><canvas></canvas><div class="drop-hint">松手替换这张照片</div></div>
+        <figcaption><b>智能填充 · 浅<span class="pill">纸面反光</span></b><span>照片像压在卡纸上，边缘颜色以极低饱和度映到纸面，附悬浮阴影。</span></figcaption>
+      </figure>
+    </div>
+
+    <div class="method">
+      <div class="card"><div class="n">01 · 取样</div><h3>边缘灯带</h3><p>每张照片只取外圈 16% 的边带，按边长切成 8–12 段（像 Ambilight 的灯珠），越靠边权重越大，过亮和极艳的点缀色降权。主体颜色不进背景。</p></div>
+      <div class="card"><div class="n">02 · 扩散</div><h3>归一化光扩散</h3><p>把灯带插值成照片背后的「发光板」，对 <code>颜色×覆盖</code> 和 <code>覆盖</code> 分别做大半径高斯，相除得到纯净的延展色，覆盖度本身就是衰减曲线。颜色和光强从此可以分开调。</p></div>
+      <div class="card"><div class="n">03 · 护栏</div><h3>色调映射</h3><p>延展色进 OKLab 后被拉回卡纸附近：深色只抬明度 ≤ +0.26、彩度软封顶 0.075；浅色只压明度 ≤ −0.08、彩度软封顶 0.042。照片再艳，背景也只是「被照到」，不会喧宾夺主。</p></div>
+      <div class="card"><div class="n">04 · 冲突</div><h3>中缝留白，底色变中性</h3><p>相邻两束光在 OKLab 中 Δab 越大，越不混色：两束光在中缝处各自收住、露出卡纸（不会调出灰泥色），同时卡纸本身退向中性。色调相近时则自然相融成一片。</p></div>
+    </div>
+  </section>
+
+  <aside>
+    <div class="sec">
+      <h2>照片组合</h2>
+      <div class="chips" id="pairs"></div>
+      <div class="uploads">
+        <label>换上图…<input type="file" accept="image/*" data-slot="0"></label>
+        <label>换下图…<input type="file" accept="image/*" data-slot="1"></label>
+      </div>
+      <div class="hint">照片只在本页内存里读取，不会上传。</div>
+    </div>
+    <div class="sec">
+      <h2>画幅</h2>
+      <div class="seg" id="presets"></div>
+      <div class="row"><label>留白倍数</label><input type="range" id="margin" min="1" max="5" step="0.25" value="1"><output></output></div>
+    </div>
+    <div class="sec">
+      <h2>算法参数</h2>
+      <div class="row"><label>光晕范围</label><input type="range" id="reach" min="0.04" max="0.3" step="0.01" value="0.2"><output></output></div>
+      <div class="row"><label>光强</label><input type="range" id="strength" min="0" max="1" step="0.05" value="0.9"><output></output></div>
+      <div class="row"><label>色相和声</label><input type="range" id="harmony" min="0" max="0.6" step="0.05" value="0.15"><output></output></div>
+      <div class="row"><label>冲突缝</label><input type="range" id="seam" min="0" max="1" step="0.05" value="0.85"><output></output></div>
+      <label class="toggle">浅色悬浮阴影 <input type="checkbox" id="shadow" checked></label>
+      <label class="toggle">只看光场（隐藏照片） <input type="checkbox" id="fieldOnly"></label>
+      <div class="hint">把「冲突缝」拉到 0，再看夕阳 × 蓝调的中缝，就是不做冲突处理时的灰泥色。</div>
+    </div>
+    <div class="sec">
+      <h2>诊断</h2>
+      <div class="kv"><span>相邻冲突度</span><b id="conflictText">—</b></div>
+      <div class="meter"><div id="conflictBar" style="width:0"></div></div>
+      <div class="leds" id="leds"></div>
+      <ul class="decisions" id="decisions"></ul>
+    </div>
+  </aside>
+</main>
+
+<script>
+"use strict";
+// ───────────────────────── colour ─────────────────────────
+const LIN = new Float32Array(256);
+for (let i = 0; i < 256; i++) { const c = i / 255; LIN[i] = c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); }
+const toLin = c => c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+const toSrgb = c => c <= 0.0031308 ? 12.92 * c : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
+const clamp = (x, a = 0, b = 1) => x < a ? a : x > b ? b : x;
+const smooth = (e0, e1, x) => { const t = clamp((x - e0) / (e1 - e0)); return t * t * (3 - 2 * t); };
+const DEG = Math.PI / 180;
+
+function linToLab(r, g, b) {
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  return [
+    0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+    1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+    0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s,
+  ];
+}
+const rgbToLab = (r, g, b) => linToLab(toLin(r), toLin(g), toLin(b));
+function labToLin(L, a, b) {
+  const l_ = L + 0.3963377774 * a + 0.2158037573 * b;
+  const m_ = L - 0.1055613458 * a - 0.0638541728 * b;
+  const s_ = L - 0.0894841775 * a - 1.2914855480 * b;
+  const l = l_ * l_ * l_, m = m_ * m_ * m_, s = s_ * s_ * s_;
+  return [
+    clamp(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s),
+    clamp(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s),
+    clamp(-0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s),
+  ];
+}
+function labToRgb(L, a, b) {
+  const l_ = L + 0.3963377774 * a + 0.2158037573 * b;
+  const m_ = L - 0.1055613458 * a - 0.0638541728 * b;
+  const s_ = L - 0.0894841775 * a - 1.2914855480 * b;
+  const l = l_ * l_ * l_, m = m_ * m_ * m_, s = s_ * s_ * s_;
+  return [
+    toSrgb(clamp(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s)),
+    toSrgb(clamp(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s)),
+    toSrgb(clamp(-0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s)),
+  ];
+}
+const lch = (L, C, hDeg) => [L, C * Math.cos(hDeg * DEG), C * Math.sin(hDeg * DEG)];
+const hueOf = lab => (Math.atan2(lab[2], lab[1]) / DEG + 360) % 360;
+const chromaOf = lab => Math.hypot(lab[1], lab[2]);
+const angDelta = (from, to) => { let d = (to - from) % 360; if (d > 180) d -= 360; if (d < -180) d += 360; return d; };
+const hex = rgb => "#" + rgb.map(v => Math.round(clamp(v) * 255).toString(16).padStart(2, "0")).join("");
+
+// ───────────────────────── analysis ─────────────────────────
+const L_BINS = 32;
+function analyze(source) {
+  const long = 96;
+  const sw = source.width, sh = source.height;
+  const tw = Math.max(8, Math.round(sw >= sh ? long : long * sw / sh));
+  const th = Math.max(8, Math.round(sw >= sh ? long * sh / sw : long));
+  const cv = document.createElement("canvas"); cv.width = tw; cv.height = th;
+  const cx = cv.getContext("2d", { willReadFrequently: true });
+  cx.imageSmoothingQuality = "high";
+  cx.drawImage(source, 0, 0, tw, th);
+  const px = cx.getImageData(0, 0, tw, th).data;
+  const lab = new Float32Array(tw * th * 3);
+  const hist = new Float64Array(L_BINS);
+  let castA = 0, castB = 0, castW = 0;
+  for (let i = 0, p = 0; i < tw * th; i++, p += 4) {
+    const c = linToLab(LIN[px[p]], LIN[px[p + 1]], LIN[px[p + 2]]);
+    lab[i * 3] = c[0]; lab[i * 3 + 1] = c[1]; lab[i * 3 + 2] = c[2];
+    hist[Math.min(L_BINS - 1, Math.max(0, Math.floor(c[0] * L_BINS)))] += 1;
+    const C = Math.hypot(c[1], c[2]);
+    const w = smooth(0.12, 0.30, c[0]) * (1 - smooth(0.92, 0.99, c[0])) / (1 + (C / 0.05) ** 2);
+    castA += c[1] * w; castB += c[2] * w; castW += w;
+  }
+  const n = tw * th;
+  for (let i = 0; i < L_BINS; i++) hist[i] /= n;
+
+  // Edge "LED strip": segments per side, outer band weighted toward the rim.
+  const depth = Math.max(2, Math.round(Math.min(tw, th) * 0.16));
+  const nT = Math.max(4, Math.round(tw / 8)), nS = Math.max(4, Math.round(th / 8));
+  function segment(x0, x1, y0, y1, rimDistance) {
+    let L = 0, A = 0, B = 0, W = 0;
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+      const i = (y * tw + x) * 3;
+      const l = lab[i], a = lab[i + 1], b = lab[i + 2];
+      const C = Math.hypot(a, b);
+      const d = rimDistance(x, y);
+      const w = (1.15 - d / depth) / (1 + (C / 0.16) ** 2) * (1 - 0.5 * smooth(0.95, 1.0, l));
+      if (w <= 0) continue;
+      L += l * w; A += a * w; B += b * w; W += w;
+    }
+    return W > 0 ? [L / W, A / W, B / W] : [0.5, 0, 0];
+  }
+  const ring = { top: [], bottom: [], left: [], right: [] };
+  for (let k = 0; k < nT; k++) {
+    const x0 = Math.floor(k * tw / nT), x1 = Math.max(x0 + 1, Math.floor((k + 1) * tw / nT));
+    ring.top.push(segment(x0, x1, 0, depth, (x, y) => y));
+    ring.bottom.push(segment(x0, x1, th - depth, th, (x, y) => th - 1 - y));
+  }
+  for (let k = 0; k < nS; k++) {
+    const y0 = Math.floor(k * th / nS), y1 = Math.max(y0 + 1, Math.floor((k + 1) * th / nS));
+    ring.left.push(segment(0, depth, y0, y1, x => x));
+    ring.right.push(segment(tw - depth, tw, y0, y1, x => tw - 1 - x));
+  }
+  // Spatial smoothing, like an Ambilight controller blending neighbouring LEDs.
+  for (const side of Object.keys(ring)) {
+    const s = ring[side];
+    ring[side] = s.map((c, i) => {
+      const p = s[Math.max(0, i - 1)], q = s[Math.min(s.length - 1, i + 1)];
+      return [0, 1, 2].map(j => (p[j] + 2 * c[j] + q[j]) / 4);
+    });
+  }
+  const all = [...ring.top, ...ring.bottom, ...ring.left, ...ring.right];
+  const mean = [0, 1, 2].map(j => all.reduce((s, c) => s + c[j], 0) / all.length);
+  return {
+    hist, castA: castW > 0 ? castA / castW : 0, castB: castW > 0 ? castB / castW : 0, castWeight: castW / n,
+    ring, mean, thumb: cv,
+  };
+}
+
+// Edge-ring colour behind the photo at normalized (u, v): inverse-distance blend of the four strips.
+function sampleStrip(strip, t) {
+  const pos = clamp(t) * strip.length - 0.5;
+  const i0 = Math.max(0, Math.min(strip.length - 1, Math.floor(pos)));
+  const i1 = Math.min(strip.length - 1, i0 + 1);
+  const f = clamp(pos - i0);
+  const a = strip[i0], b = strip[i1];
+  return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
+}
+function emission(ring, u, v, out) {
+  const wl = 1 / (u + 0.04) ** 3, wr = 1 / (1 - u + 0.04) ** 3, wt = 1 / (v + 0.04) ** 3, wb = 1 / (1 - v + 0.04) ** 3;
+  const l = sampleStrip(ring.left, v), r = sampleStrip(ring.right, v), t = sampleStrip(ring.top, u), b = sampleStrip(ring.bottom, u);
+  const W = wl + wr + wt + wb;
+  for (let j = 0; j < 3; j++) out[j] = (l[j] * wl + r[j] * wr + t[j] * wt + b[j] * wb) / W;
+  return out;
+}
+
+// ───────────────────────── gallery mat (port of ColorAssist.adaptiveBackdrop) ─────────────────────────
+function percentile(f, hist) {
+  const total = hist.reduce((a, b) => a + b, 0);
+  if (total <= 0) return 0.5;
+  const target = f * total;
+  let run = 0;
+  for (let i = 0; i < hist.length; i++) {
+    const s = hist[i];
+    if (run + s >= target && s > 0) return (i + (target - run) / s) / hist.length;
+    run += s;
+  }
+  return 1;
+}
+function paperHue(h) {
+  let best = h, bestD = Infinity;
+  for (const anchor of [78, 240]) {
+    const d = angDelta(h, anchor);
+    if (Math.abs(d) <= 80 && Math.abs(d) < bestD) { bestD = Math.abs(d); best = h + 0.65 * d; }
+  }
+  return (best + 360) % 360;
+}
+function galleryMat(items, { force = null, neutralize = 0 } = {}) {
+  const total = items.reduce((s, it) => s + it.area, 0);
+  const hist = new Float64Array(L_BINS);
+  let sa = 0, sb = 0, sw = 0;
+  for (const it of items) {
+    const w = total > 0 ? it.area / total : 1 / items.length;
+    for (let i = 0; i < L_BINS; i++) hist[i] += it.profile.hist[i] * w;
+    const cw = w * it.profile.castWeight;
+    sa += it.profile.castA * cw; sb += it.profile.castB * cw; sw += cw;
+  }
+  const castA = sw > 0 ? sa / sw : 0, castB = sw > 0 ? sb / sw : 0;
+  const shadows = percentile(0.10, hist), median = percentile(0.5, hist), highlights = percentile(0.92, hist);
+  const dark = force ? force === "dark" : median < 0.32;
+  const castChroma = Math.hypot(castA, castB);
+  const castHue = (Math.atan2(castB, castA) / DEG + 360) % 360;
+  const neutral = castChroma < 0.004;
+  const hue = dark ? castHue : paperHue(castHue);
+  const keep = 1 - neutralize;
+  let L, c, stops, glow, glowOpacity;
+  if (dark) {
+    L = clamp(shadows + 0.11, 0.16, 0.25);
+    c = neutral ? 0 : clamp(0.45 * castChroma + 0.003, 0.005, 0.020) * keep;
+    stops = [lch(L + 0.03, c * 0.95, hue), lch(L, c, hue), lch(Math.max(0.09, L - 0.05), c * 1.1, hue)];
+    glow = lch(L + 0.07, c * 0.9, hue); glowOpacity = 0.22;
+  } else {
+    L = clamp(highlights + 0.02, 0.935, 0.965);
+    c = neutral ? 0 : clamp(0.55 * castChroma + 0.004, 0.006, 0.024) * keep;
+    stops = [lch(Math.min(0.985, L + 0.018), c * 0.7, hue), lch(L, c, hue), lch(L - 0.035, c * 1.15, hue)];
+    glow = lch(0.99, c * 0.3, hue); glowOpacity = 0.4;
+  }
+  return { dark, L, chroma: c, hue, castHue, castChroma, neutral, stops, glowRgb: labToRgb(...glow), glowOpacity };
+}
+function matRgbAt(mat, W, H, x, y) {
+  const ang = 62 * DEG, dx = Math.cos(ang), dy = Math.sin(ang);
+  const half = (Math.abs(W * dx) + Math.abs(H * dy)) / 2;
+  const t = clamp(((x - W / 2) * dx + (y - H / 2) * dy) / (2 * half) + 0.5);
+  const n = mat.stops.length, scaled = t * (n - 1);
+  const lo = Math.min(n - 2, Math.floor(scaled)), f = scaled - lo;
+  const e = f * f * f * (f * (f * 6 - 15) + 10);
+  const a = mat.stops[lo], b = mat.stops[lo + 1];
+  const rgb = labToRgb(a[0] + (b[0] - a[0]) * e, a[1] + (b[1] - a[1]) * e, a[2] + (b[2] - a[2]) * e);
+  const r = Math.hypot(x - 0.2 * W, y - 0.04 * H) / Math.min(W, H);
+  if (r < 1) {
+    const al = mat.glowOpacity * Math.exp(-4.2 * r * r) * (1 - r * r);
+    for (let j = 0; j < 3; j++) rgb[j] = rgb[j] * (1 - al) + mat.glowRgb[j] * al;
+  }
+  return rgb;
+}
+
+// ───────────────────────── blur (zero-padded, 3× box ≈ Gaussian) ─────────────────────────
+function boxesForGauss(sigma, n = 3) {
+  const wIdeal = Math.sqrt(12 * sigma * sigma / n + 1);
+  let wl = Math.floor(wIdeal); if (wl % 2 === 0) wl--; wl = Math.max(1, wl);
+  const wu = wl + 2;
+  const m = Math.round((12 * sigma * sigma - n * wl * wl - 4 * n * wl - 3 * n) / (-4 * wl - 4));
+  return Array.from({ length: n }, (_, i) => i < m ? wl : wu);
+}
+function boxH(src, dst, w, h, r) {
+  const k = 1 / (2 * r + 1);
+  for (let y = 0; y < h; y++) {
+    const row = y * w; let acc = 0;
+    for (let j = 0; j <= r && j < w; j++) acc += src[row + j];
+    for (let x = 0; x < w; x++) {
+      dst[row + x] = acc * k;
+      if (x + r + 1 < w) acc += src[row + x + r + 1];
+      if (x - r >= 0) acc -= src[row + x - r];
+    }
+  }
+}
+function boxV(src, dst, w, h, r) {
+  const k = 1 / (2 * r + 1);
+  for (let x = 0; x < w; x++) {
+    let acc = 0;
+    for (let j = 0; j <= r && j < h; j++) acc += src[j * w + x];
+    for (let y = 0; y < h; y++) {
+      dst[y * w + x] = acc * k;
+      if (y + r + 1 < h) acc += src[(y + r + 1) * w + x];
+      if (y - r >= 0) acc -= src[(y - r) * w + x];
+    }
+  }
+}
+function gaussBlur(arr, w, h, sigma) {
+  const tmp = new Float32Array(arr.length);
+  for (const size of boxesForGauss(sigma)) {
+    const r = (size - 1) / 2;
+    boxH(arr, tmp, w, h, r); boxV(tmp, arr, w, h, r);
+  }
+}
+
+// ───────────────────────── the smart-fill field ─────────────────────────
+function toneMap(F, matL, dark, key, P) {
+  let L = F[0], C = Math.hypot(F[1], F[2]), h = Math.atan2(F[2], F[1]) / DEG;
+  if (key != null && P.harmony > 0) h += angDelta(h, key) * P.harmony;
+  let Lt, Ct;
+  if (dark) {
+    // The colour of the light itself (added to the wall later): brighter edges emit more,
+    // and the light keeps its hue even when dim, so it reads as light rather than brown paint.
+    // Colourless white light only washes a dark wall grey, so it is damped.
+    Lt = (0.3 + 0.45 * smooth(0.05, 0.85, L)) * (0.6 + 0.4 * smooth(0.012, 0.06, C));
+    Ct = Math.min(0.13, C * 1.35);
+  } else {
+    // Colour reflected onto paper: only ever a shade darker than the mat, never a coloured block.
+    // Pale magenta-to-red reads as pink on paper; lean it toward apricot like the mat's paper hue.
+    const d = angDelta(h, 62);
+    h += d * 0.6 * smooth(110, 40, Math.abs(d));
+    Lt = Math.max(matL - 0.09, matL - 0.012 - 0.06 * (1 - smooth(0.25, 0.92, L)));
+    Ct = 0.042 * Math.tanh(C / 0.042);
+  }
+  return [Lt, Ct * Math.cos(h * DEG), Ct * Math.sin(h * DEG)];
+}
+
+function pairConflict(p, q) {
+  const dab = Math.hypot(p.mean[1] - q.mean[1], p.mean[2] - q.mean[2]);
+  return { dab, score: smooth(0.03, 0.11, dab), dHue: Math.abs(angDelta(hueOf(p.mean), hueOf(q.mean))) };
+}
+
+function buildField(scene, variant, P) {
+  const { W, H, rects, profiles } = scene;
+  const G = 200, s = G / Math.max(W, H);
+  const gw = Math.max(8, Math.round(W * s)), gh = Math.max(8, Math.round(H * s));
+  const items = rects.map((r, i) => ({ profile: profiles[i], area: r.w * r.h }));
+  const conflict = rects.length > 1 ? Math.max(...rects.slice(1).map((_, i) => pairConflict(profiles[i], profiles[i + 1]).score)) : 0;
+  const smart = variant !== "mat";
+  const mat = galleryMat(items, smart ? { force: variant, neutralize: 0.7 * conflict } : {});
+  const out = new Float32Array(gw * gh * 3);
+
+  // Mat layer.
+  const matLab = new Float32Array(gw * gh * 3);
+  for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) {
+    const rgb = matRgbAt(mat, W, H, (x + 0.5) / s, (y + 0.5) / s);
+    const i = (y * gw + x) * 3;
+    out[i] = rgb[0]; out[i + 1] = rgb[1]; out[i + 2] = rgb[2];
+    if (smart) { const l = rgbToLab(...rgb); matLab[i] = l[0]; matLab[i + 1] = l[1]; matLab[i + 2] = l[2]; }
+  }
+  if (!smart) return { gw, gh, rgb: out, mat, conflict };
+
+  // Emission plates, blurred as normalized convolution.
+  const sigma = P.reach * Math.min(W, H) * s;
+  const fields = rects.map((r, k) => {
+    const cL = new Float32Array(gw * gh), cA = new Float32Array(gw * gh), cB = new Float32Array(gw * gh), m = new Float32Array(gw * gh);
+    const rx = r.x * s, ry = r.y * s, rw = r.w * s, rh = r.h * s, tmp = [0, 0, 0];
+    for (let y = Math.max(0, Math.floor(ry)); y < Math.min(gh, Math.ceil(ry + rh)); y++) {
+      const cy = Math.max(0, Math.min(y + 1, ry + rh) - Math.max(y, ry));
+      for (let x = Math.max(0, Math.floor(rx)); x < Math.min(gw, Math.ceil(rx + rw)); x++) {
+        const cov = cy * Math.max(0, Math.min(x + 1, rx + rw) - Math.max(x, rx));
+        if (cov <= 0) continue;
+        emission(profiles[k].ring, (x + 0.5 - rx) / rw, (y + 0.5 - ry) / rh, tmp);
+        const i = y * gw + x;
+        cL[i] = tmp[0] * cov; cA[i] = tmp[1] * cov; cB[i] = tmp[2] * cov; m[i] = cov;
+      }
+    }
+    // Two scales: a tight blur keeps colour local to the nearest edge segment (left edge lights
+    // the left margin), a wide blur carries the light's reach. Far out, colour falls back to the wide one.
+    const near = [cL, cA, cB, m].map(a => a.slice());
+    for (const a of near) gaussBlur(a, gw, gh, sigma * 0.35);
+    for (const a of [cL, cA, cB, m]) gaussBlur(a, gw, gh, sigma);
+    for (let i = 0; i < m.length; i++) {
+      const t = smooth(0.002, 0.06, near[3][i]);
+      if (t <= 0 || m[i] < 1e-6) continue;
+      const fs = 1 / near[3][i];
+      // Rewrite the wide plate's colour (still premultiplied by its own coverage) with the local colour.
+      cL[i] += (near[0][i] * fs * m[i] - cL[i]) * t;
+      cA[i] += (near[1][i] * fs * m[i] - cA[i]) * t;
+      cB[i] += (near[2][i] * fs * m[i] - cB[i]) * t;
+    }
+    return { cL, cA, cB, m };
+  });
+
+  // Harmony pulls toward the set's grade only when the photos agree; clashing sets keep their own hues.
+  const key = mat.neutral ? null : mat.castHue;
+  const tone = { ...P, harmony: P.harmony * (1 - conflict) };
+  const n = fields.length, T = fields.map(() => [0, 0, 0]), I = new Float32Array(n);
+  const sharp = 1 + 3 * conflict * P.seam;
+  const GAIN = 0.5;
+  for (let p = 0; p < gw * gh; p++) {
+    const i3 = p * 3, mL = matLab[i3];
+    let wSum = 0, tL = 0, tA = 0, tB = 0, miss = 1, add = [0, 0, 0];
+    for (let k = 0; k < n; k++) {
+      const f = fields[k], A = f.m[p];
+      if (A < 1e-4) { I[k] = 0; continue; }
+      I[k] = Math.pow(Math.min(1, 2 * A), 0.85);
+      T[k] = toneMap([f.cL[p] / A, f.cA[p] / A, f.cB[p] / A], mL, mat.dark, key, tone);
+      if (mat.dark) {
+        const e = labToLin(...T[k]);
+        for (let j = 0; j < 3; j++) add[j] += e[j] * I[k];
+      } else {
+        const w = Math.pow(I[k], sharp);
+        wSum += w; tL += T[k][0] * w; tA += T[k][1] * w; tB += T[k][2] * w;
+      }
+      miss *= 1 - I[k];
+    }
+    if (miss > 0.9999) continue;
+    // Where two clashing lights meet with similar strength, let both recede and show the mat.
+    let keepSeam = 1;
+    for (let a = 0; a < n; a++) for (let b = a + 1; b < n; b++) {
+      if (I[a] <= 0 || I[b] <= 0) continue;
+      const o = 2 * Math.min(I[a], I[b]) / (I[a] + I[b]);
+      const local = smooth(0.025, 0.09, Math.hypot(T[a][1] - T[b][1], T[a][2] - T[b][2]) + 0.6 * Math.abs(T[a][0] - T[b][0]));
+      keepSeam *= 1 - P.seam * local * Math.pow(o, 1.5) * 0.92;
+    }
+    let rgb;
+    if (mat.dark) {
+      // Light adds to the wall in linear light; a soft knee keeps hot edges from clipping.
+      const k = GAIN * P.strength * keepSeam;
+      rgb = [0, 1, 2].map(j => {
+        const v = toLin(out[i3 + j]) + add[j] * k;
+        return toSrgb(v < 0.5 ? v : 0.5 + 0.5 * Math.tanh((v - 0.5) / 0.5));
+      });
+    } else {
+      const k = P.strength * (1 - miss) * keepSeam;
+      rgb = labToRgb(mL + (tL / wSum - mL) * k, matLab[i3 + 1] + (tA / wSum - matLab[i3 + 1]) * k, matLab[i3 + 2] + (tB / wSum - matLab[i3 + 2]) * k);
+    }
+    out[i3] = rgb[0]; out[i3 + 1] = rgb[1]; out[i3 + 2] = rgb[2];
+  }
+  return { gw, gh, rgb: out, mat, conflict };
+}
+
+// ───────────────────────── composite to a canvas ─────────────────────────
+function paint(canvas, scene, variant, P) {
+  const field = buildField(scene, variant, P);
+  const cw = canvas.width, ch = canvas.height, k = cw / scene.W;
+  const ctx = canvas.getContext("2d");
+  const img = ctx.createImageData(cw, ch);
+  const d = img.data, { gw, gh, rgb } = field;
+  const short = Math.min(cw, ch);
+  const rects = scene.rects.map(r => ({ x: r.x * k, y: r.y * k, w: r.w * k, h: r.h * k }));
+  const useShadow = variant === "light" && P.shadow;
+  const sRad = 0.016 * short, sOff = 0.005 * short;
+  for (let y = 0; y < ch; y++) {
+    const fy = clamp((y + 0.5) / ch * gh - 0.5, 0, gh - 1), y0 = Math.floor(fy), y1 = Math.min(gh - 1, y0 + 1), ty = fy - y0;
+    for (let x = 0; x < cw; x++) {
+      const fx = clamp((x + 0.5) / cw * gw - 0.5, 0, gw - 1), x0 = Math.floor(fx), x1 = Math.min(gw - 1, x0 + 1), tx = fx - x0;
+      const a = (y0 * gw + x0) * 3, b = (y0 * gw + x1) * 3, c = (y1 * gw + x0) * 3, e = (y1 * gw + x1) * 3;
+      let shade = 1;
+      if (useShadow) {
+        let best = Infinity;
+        for (const r of rects) {
+          const dx = Math.max(r.x - x, 0, x - (r.x + r.w)), dy = Math.max(r.y + sOff - y, 0, y - (r.y + r.h + sOff));
+          best = Math.min(best, Math.hypot(dx, dy));
+        }
+        shade = 1 - 0.07 * Math.exp(-((best / sRad) ** 2));
+      }
+      const o = (y * cw + x) * 4;
+      for (let j = 0; j < 3; j++) {
+        const top = rgb[a + j] + (rgb[b + j] - rgb[a + j]) * tx, bot = rgb[c + j] + (rgb[e + j] - rgb[c + j]) * tx;
+        // Triangular dither of ±1 LSB: invisible, but kills 8-bit banding in long soft gradients.
+        d[o + j] = clamp((top + (bot - top) * ty) * shade * 255 + (Math.random() + Math.random() - 1) * 0.9, 0, 255);
+      }
+      d[o + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  ctx.imageSmoothingQuality = "high";
+  scene.rects.forEach((r, i) => {
+    const x = r.x * k, y = r.y * k, w = r.w * k, h = r.h * k;
+    if (P.fieldOnly) {
+      ctx.strokeStyle = field.mat.dark ? "rgba(255,255,255,.35)" : "rgba(0,0,0,.3)";
+      ctx.setLineDash([4, 4]); ctx.lineWidth = 1; ctx.strokeRect(x + .5, y + .5, w - 1, h - 1); ctx.setLineDash([]);
+    } else ctx.drawImage(scene.sources[i], x, y, w, h);
+  });
+  return field;
+}
+
+// ───────────────────────── procedural sample photos ─────────────────────────
+function rng(seed) { return () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; }; }
+function grad(ctx, x0, y0, x1, y1, stops) { const g = ctx.createLinearGradient(x0, y0, x1, y1); stops.forEach(([o, c]) => g.addColorStop(o, c)); return g; }
+function radial(ctx, x, y, r, stops) { const g = ctx.createRadialGradient(x, y, 0, x, y, r); stops.forEach(([o, c]) => g.addColorStop(o, c)); return g; }
+function grain(ctx, w, h, amount, seed, mono = false) {
+  const im = ctx.getImageData(0, 0, w, h), d = im.data, R = rng(seed);
+  for (let i = 0; i < d.length; i += 4) {
+    const n = (R() - 0.5) * amount;
+    if (mono) { const v = clamp((0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2] + n) / 255) * 255; d[i] = d[i + 1] = d[i + 2] = v; }
+    else { d[i] += n; d[i + 1] += n; d[i + 2] += n; }
+  }
+  ctx.putImageData(im, 0, 0);
+}
+const SCENES = {
+  sunset(c, w, h) {
+    const hz = h * 0.62;
+    c.fillStyle = grad(c, 0, 0, 0, hz, [[0, "#3b2a5c"], [0.32, "#8b4a6c"], [0.72, "#ea7a48"], [1, "#ffc874"]]); c.fillRect(0, 0, w, hz);
+    c.fillStyle = radial(c, w * 0.64, hz - h * 0.02, w * 0.45, [[0, "rgba(255,214,140,.8)"], [1, "rgba(255,170,100,0)"]]); c.fillRect(0, 0, w, h);
+    c.fillStyle = "#fff3cf"; c.beginPath(); c.arc(w * 0.64, hz - h * 0.02, w * 0.045, 0, 7); c.fill();
+    c.fillStyle = grad(c, 0, hz, 0, h, [[0, "#e07e44"], [0.35, "#8a3c33"], [1, "#24121a"]]); c.fillRect(0, hz, w, h - hz);
+    const R = rng(7);
+    for (let i = 0; i < 160; i++) {
+      const y = hz + (h - hz) * Math.pow(R(), 1.6), sp = (y - hz) / (h - hz);
+      c.fillStyle = `rgba(255,${200 - sp * 60},${130 - sp * 50},${0.55 * (1 - sp)})`;
+      c.fillRect(w * 0.64 - (20 + sp * 160) * R() - 10, y, 30 + sp * 200 * R(), 2 + sp * 3);
+    }
+    c.fillStyle = "#1c1018";
+    c.beginPath(); c.moveTo(0, h * 0.46); c.bezierCurveTo(w * 0.12, h * 0.47, w * 0.22, h * 0.56, w * 0.36, hz + 2); c.lineTo(0, hz + 2); c.fill();
+    c.beginPath(); c.moveTo(w, h * 0.57); c.bezierCurveTo(w * 0.94, h * 0.58, w * 0.9, h * 0.61, w * 0.85, hz + 2); c.lineTo(w, hz + 2); c.fill();
+    grain(c, w, h, 14, 11);
+  },
+  bluehour(c, w, h) {
+    const hz = h * 0.66;
+    c.fillStyle = grad(c, 0, 0, 0, hz, [[0, "#071331"], [0.45, "#13316d"], [0.85, "#3f6fb0"], [1, "#86abd8"]]); c.fillRect(0, 0, w, hz);
+    const R = rng(3); let x = -10;
+    while (x < w) {
+      const bw = 30 + R() * 90, bh = h * (0.08 + R() * 0.3);
+      c.fillStyle = `rgb(${8 + R() * 6},${16 + R() * 8},${40 + R() * 14})`; c.fillRect(x, hz - bh, bw, bh + 2);
+      for (let yy = hz - bh + 8; yy < hz - 6; yy += 11) for (let xx = x + 5; xx < x + bw - 6; xx += 9)
+        if (R() < 0.18) { c.fillStyle = `rgba(255,${190 + R() * 40},${110 + R() * 40},${0.5 + R() * 0.5})`; c.fillRect(xx, yy, 4, 5); }
+      x += bw + R() * 6;
+    }
+    c.fillStyle = grad(c, 0, hz, 0, h, [[0, "#1c3a70"], [1, "#07112a"]]); c.fillRect(0, hz, w, h - hz);
+    for (let i = 0; i < 260; i++) { c.fillStyle = `rgba(255,205,130,${R() * 0.35})`; c.fillRect(R() * w, hz + R() * (h - hz), 2 + R() * 3, 1 + R() * 2); }
+    for (let i = 0; i < 120; i++) { c.fillStyle = `rgba(140,180,230,${R() * 0.25})`; c.fillRect(R() * w, hz + R() * (h - hz), 20 + R() * 60, 1); }
+    grain(c, w, h, 12, 5);
+  },
+  forest(c, w, h) {
+    c.fillStyle = grad(c, 0, 0, 0, h, [[0, "#dfe8c6"], [0.35, "#96b474"], [1, "#22402a"]]); c.fillRect(0, 0, w, h);
+    const R = rng(21);
+    for (let i = 0; i < 260; i++) { const y = R() * h * 0.8; c.fillStyle = `rgba(${40 + R() * 50},${80 + R() * 60},${40 + R() * 30},${0.25 + R() * 0.4})`; c.beginPath(); c.arc(R() * w, y, 20 + R() * 70, 0, 7); c.fill(); }
+    for (let i = 0; i < 14; i++) { const x = R() * w, tw = 8 + R() * 26; c.fillStyle = `rgba(28,40,26,${0.75 + R() * 0.25})`; c.fillRect(x, -10, tw, h + 20); }
+    c.save(); c.globalCompositeOperation = "screen";
+    for (let i = 0; i < 4; i++) { const x = w * (0.2 + R() * 0.6); c.fillStyle = "rgba(255,250,215,.13)"; c.beginPath(); c.moveTo(x, 0); c.lineTo(x + 50, 0); c.lineTo(x + 260, h); c.lineTo(x + 120, h); c.fill(); }
+    c.restore();
+    c.fillStyle = grad(c, 0, h * 0.82, 0, h, [[0, "rgba(45,70,32,0)"], [1, "#2b4a22"]]); c.fillRect(0, h * 0.8, w, h * 0.2);
+    grain(c, w, h, 12, 22);
+  },
+  meadow(c, w, h) {
+    c.fillStyle = grad(c, 0, 0, 0, h * 0.45, [[0, "#eef2dc"], [1, "#cfe0ad"]]); c.fillRect(0, 0, w, h);
+    const hills = [["#a7c56a", 0.38], ["#7ea446", 0.5], ["#587f30", 0.66]];
+    hills.forEach(([col, y], i) => {
+      c.fillStyle = col; c.beginPath(); c.moveTo(0, h);
+      for (let x = 0; x <= w; x += 20) c.lineTo(x, h * y + Math.sin(x / (140 + i * 50) + i * 2) * 26);
+      c.lineTo(w, h); c.fill();
+    });
+    const R = rng(9);
+    for (let i = 0; i < 420; i++) { const y = h * 0.62 + R() * h * 0.38; c.fillStyle = R() < 0.7 ? `rgba(255,${220 + R() * 30},90,.9)` : "rgba(255,255,245,.9)"; c.fillRect(R() * w, y, 3, 3); }
+    grain(c, w, h, 10, 10);
+  },
+  cafe(c, w, h) {
+    c.fillStyle = grad(c, 0, 0, w, h, [[0, "#6a442a"], [0.6, "#3a2416"], [1, "#22150d"]]); c.fillRect(0, 0, w, h);
+    c.fillStyle = radial(c, w * 0.3, h * 0.22, w * 0.55, [[0, "rgba(255,206,140,.75)"], [0.4, "rgba(220,140,70,.25)"], [1, "rgba(0,0,0,0)"]]); c.fillRect(0, 0, w, h);
+    c.fillStyle = "#ffe8b8"; c.beginPath(); c.ellipse(w * 0.3, h * 0.2, 46, 18, 0, 0, 7); c.fill();
+    c.fillStyle = grad(c, 0, h * 0.64, 0, h, [[0, "#7a4c2a"], [1, "#2c1a0e"]]); c.fillRect(0, h * 0.64, w, h * 0.36);
+    c.fillStyle = "#efe4d0"; c.beginPath(); c.ellipse(w * 0.58, h * 0.66, 92, 26, 0, 0, 7); c.fill(); c.fillRect(w * 0.58 - 92, h * 0.66, 184, 90);
+    c.beginPath(); c.ellipse(w * 0.58, h * 0.66 + 90, 92, 26, 0, 0, 7); c.fill();
+    c.fillStyle = "#3b200f"; c.beginPath(); c.ellipse(w * 0.58, h * 0.66, 80, 20, 0, 0, 7); c.fill();
+    grain(c, w, h, 16, 4);
+  },
+  street(c, w, h) {
+    c.fillStyle = grad(c, 0, 0, 0, h, [[0, "#e4e4e4"], [0.5, "#b8b8b8"], [1, "#3a3a3a"]]); c.fillRect(0, 0, w, h);
+    c.fillStyle = "#2a2a2a"; c.beginPath(); c.moveTo(0, 0); c.lineTo(w * 0.34, h * 0.36); c.lineTo(w * 0.34, h * 0.78); c.lineTo(0, h); c.fill();
+    c.fillStyle = "#707070"; c.beginPath(); c.moveTo(w, 0); c.lineTo(w * 0.62, h * 0.36); c.lineTo(w * 0.62, h * 0.78); c.lineTo(w, h); c.fill();
+    c.fillStyle = "#5a5a5a"; c.beginPath(); c.moveTo(0, h); c.lineTo(w * 0.34, h * 0.78); c.lineTo(w * 0.62, h * 0.78); c.lineTo(w, h); c.fill();
+    const R = rng(12);
+    for (let i = 0; i < 40; i++) { c.fillStyle = `rgba(255,255,255,${R() * 0.25})`; c.fillRect(w * 0.64 + R() * w * 0.3, R() * h * 0.8, 14, 22); }
+    c.fillStyle = "#121212"; c.beginPath(); c.ellipse(w * 0.48, h * 0.6, 14, 16, 0, 0, 7); c.fill(); c.fillRect(w * 0.48 - 18, h * 0.62, 36, 90);
+    c.fillStyle = "rgba(0,0,0,.35)"; c.beginPath(); c.ellipse(w * 0.5, h * 0.78, 60, 8, 0, 0, 7); c.fill();
+    grain(c, w, h, 22, 13, true);
+  },
+  snow(c, w, h) {
+    c.fillStyle = grad(c, 0, 0, 0, h * 0.5, [[0, "#cddcec"], [1, "#f3f6fa"]]); c.fillRect(0, 0, w, h);
+    c.fillStyle = "#ffffff"; c.beginPath(); c.moveTo(w * 0.08, h * 0.62); c.lineTo(w * 0.46, h * 0.16); c.lineTo(w * 0.88, h * 0.62); c.fill();
+    c.fillStyle = "#b9c9dc"; c.beginPath(); c.moveTo(w * 0.46, h * 0.16); c.lineTo(w * 0.88, h * 0.62); c.lineTo(w * 0.52, h * 0.62); c.lineTo(w * 0.5, h * 0.3); c.fill();
+    c.fillStyle = grad(c, 0, h * 0.6, 0, h, [[0, "#eef3f8"], [1, "#fbfcfd"]]); c.fillRect(0, h * 0.6, w, h * 0.4);
+    const R = rng(5);
+    for (let i = 0; i < 30; i++) { const x = R() * w, y = h * (0.64 + R() * 0.12), s = 10 + R() * 18; c.fillStyle = "#2c3b45"; c.beginPath(); c.moveTo(x, y - s * 2); c.lineTo(x + s * 0.6, y); c.lineTo(x - s * 0.6, y); c.fill(); }
+    grain(c, w, h, 8, 6);
+  },
+  neon(c, w, h) {
+    c.fillStyle = grad(c, 0, 0, 0, h, [[0, "#0b0716"], [1, "#05030a"]]); c.fillRect(0, 0, w, h);
+    const glow = (x, y, ww, hh, col) => { c.save(); c.shadowColor = col; c.shadowBlur = 40; c.strokeStyle = col; c.lineWidth = 6; c.strokeRect(x, y, ww, hh); c.restore(); };
+    glow(w * 0.1, h * 0.14, w * 0.32, h * 0.16, "#ff2fa6"); glow(w * 0.56, h * 0.22, w * 0.3, h * 0.1, "#29e6ff"); glow(w * 0.2, h * 0.38, w * 0.18, h * 0.06, "#ffd23a");
+    c.fillStyle = grad(c, 0, h * 0.6, 0, h, [[0, "#140a1c"], [1, "#07040c"]]); c.fillRect(0, h * 0.6, w, h * 0.4);
+    const R = rng(8);
+    for (let i = 0; i < 160; i++) { const col = R() < 0.5 ? "255,47,166" : "41,230,255"; c.fillStyle = `rgba(${col},${R() * 0.35})`; c.fillRect(w * (0.1 + R() * 0.8), h * (0.62 + R() * 0.38), 2 + R() * 4, 6 + R() * 30); }
+    grain(c, w, h, 12, 2);
+  },
+};
+const sceneCache = {};
+function sceneCanvas(name) {
+  if (!sceneCache[name]) { const cv = document.createElement("canvas"); cv.width = 960; cv.height = 720; SCENES[name](cv.getContext("2d"), 960, 720); sceneCache[name] = cv; }
+  return sceneCache[name];
+}
+
+// ───────────────────────── app state ─────────────────────────
+const PAIRS = [
+  { id: "clash", name: "夕阳 × 蓝调", note: "色温冲突", photos: ["sunset", "bluehour"] },
+  { id: "same", name: "森林 × 草地", note: "同色系", photos: ["forest", "meadow"] },
+  { id: "mono", name: "咖啡馆 × 黑白", note: "有彩 × 无彩", photos: ["cafe", "street"] },
+  { id: "tone", name: "雪山 × 霓虹", note: "明暗冲突", photos: ["snow", "neon"] },
+];
+const PRESETS = [
+  { id: "xhs", name: "小红书 3:4", W: 1440, H: 1920, m: 28, stagger: 0 },
+  { id: "sq", name: "1:1 居中", W: 1920, H: 1920, m: 40, stagger: 0 },
+  { id: "stagger", name: "1:1 错落", W: 1920, H: 1920, m: 40, stagger: 100 },
+];
+const state = { pair: "clash", preset: "sq", sources: PAIRS[0].photos.map(sceneCanvas), profiles: [], focus: null };
+const profileCache = new WeakMap();
+const profileOf = src => { if (!profileCache.has(src)) profileCache.set(src, analyze(src)); return profileCache.get(src); };
+const params = () => ({
+  reach: +$("#reach").value, strength: +$("#strength").value, harmony: +$("#harmony").value, seam: +$("#seam").value,
+  shadow: $("#shadow").checked, fieldOnly: $("#fieldOnly").checked,
+});
+function $(q) { return document.querySelector(q); }
+
+function layout() {
+  const pr = PRESETS.find(p => p.id === state.preset), mul = +$("#margin").value;
+  const { W, H } = pr, m = pr.m * mul;
+  const slotH = (H - 3 * m) / 2;
+  const rects = state.sources.map((src, i) => {
+    const aspect = src.width / src.height;
+    let w = Math.min(W - (pr.stagger ? 2 * pr.stagger : 0), slotH * aspect), h = w / aspect;
+    if (h > slotH) { h = slotH; w = h * aspect; }
+    const y = m + i * (slotH + m) + (slotH - h) / 2;
+    const x = pr.stagger ? (i === 0 ? pr.stagger * mul : W - pr.stagger * mul - w) : (W - w) / 2;
+    return { x, y, w, h };
+  });
+  return { W, H, rects, sources: state.sources, profiles: state.sources.map(profileOf) };
+}
+
+let pending = 0;
+function render() {
+  cancelAnimationFrame(pending);
+  pending = requestAnimationFrame(() => {
+    document.querySelectorAll(".row").forEach(r => { const i = r.querySelector("input"), o = r.querySelector("output"); o.textContent = i.id === "margin" ? "×" + (+i.value).toFixed(2).replace(/0$/, "") : (+i.value).toFixed(2); });
+    const scene = layout(), P = params(), dpr = Math.min(2, window.devicePixelRatio || 1);
+    document.querySelectorAll("#trio figure").forEach(fig => {
+      if (state.focus && fig.dataset.variant !== state.focus) return;
+      const canvas = fig.querySelector("canvas"), cssW = fig.clientWidth;
+      if (!cssW) return;
+      canvas.width = Math.round(cssW * dpr); canvas.height = Math.round(cssW * dpr * scene.H / scene.W);
+      paint(canvas, scene, fig.dataset.variant, P);
+    });
+    diagnose(scene, P);
+  });
+}
+
+function diagnose(scene, P) {
+  const [p, q] = scene.profiles;
+  const c = pairConflict(p, q);
+  $("#conflictBar").style.width = (c.score * 100).toFixed(0) + "%";
+  $("#conflictText").textContent = `${c.score > 0.66 ? "高" : c.score > 0.33 ? "中" : "低"} · Δab ${c.dab.toFixed(3)} · 色相差 ${c.dHue.toFixed(0)}°`;
+  const leds = $("#leds"); leds.innerHTML = "";
+  scene.profiles.forEach((pf, i) => {
+    const fig = document.createElement("figure"), cv = document.createElement("canvas");
+    const pad = 12, tw = 150, th = Math.round(tw * scene.sources[i].height / scene.sources[i].width);
+    cv.width = (tw + pad * 2) * 2; cv.height = (th + pad * 2) * 2;
+    const x = cv.getContext("2d"); x.scale(2, 2);
+    x.fillStyle = "#0f1012"; x.fillRect(0, 0, tw + pad * 2, th + pad * 2);
+    x.drawImage(scene.sources[i], pad, pad, tw, th);
+    const dot = (cx, cy, lab) => { const col = hex(labToRgb(...lab)); x.shadowColor = col; x.shadowBlur = 8; x.fillStyle = col; x.beginPath(); x.arc(cx, cy, 3.4, 0, 7); x.fill(); x.shadowBlur = 0; };
+    const r = pf.ring;
+    r.top.forEach((c2, k) => dot(pad + (k + 0.5) * tw / r.top.length, pad / 2, c2));
+    r.bottom.forEach((c2, k) => dot(pad + (k + 0.5) * tw / r.bottom.length, th + pad * 1.5, c2));
+    r.left.forEach((c2, k) => dot(pad / 2, pad + (k + 0.5) * th / r.left.length, c2));
+    r.right.forEach((c2, k) => dot(tw + pad * 1.5, pad + (k + 0.5) * th / r.right.length, c2));
+    fig.appendChild(cv);
+    const cap = document.createElement("figcaption");
+    cap.textContent = `${i ? "下" : "上"} · 边缘 ${hex(labToRgb(...pf.mean))} · ${hueOf(pf.mean).toFixed(0)}° C${chromaOf(pf.mean).toFixed(3)}`;
+    fig.appendChild(cap); leds.appendChild(fig);
+  });
+  const items = scene.rects.map((r, i) => ({ profile: scene.profiles[i], area: r.w * r.h }));
+  const auto = galleryMat(items);
+  const neutral = Math.round(70 * c.score);
+  const lines = [
+    `<b>底</b>：沿用现版画廊卡纸，自动判断为${auto.dark ? "深色" : "浅色"}（L ${auto.L.toFixed(3)}，色相 ${auto.hue.toFixed(0)}°）。智能填充下卡纸彩度再退 ${neutral}%，两束光越打架，墙越中性。`,
+    c.score > 0.5
+      ? `<b>中缝</b>：两张照片边缘相差 Δab ${c.dab.toFixed(3)}，两束光在中缝前各自收住，缝里露出卡纸，不混出灰泥色；外侧留白照常延展。`
+      : `<b>中缝</b>：两张照片色调相近，两束光在中缝自然相融，整页像一片连续的光。`,
+    `<b>光</b>：每张照片取 ${scene.profiles.map(pf => 2 * (pf.ring.top.length + pf.ring.left.length)).join(" / ")} 个边缘灯珠，扩散半径 ${(P.reach * 100).toFixed(0)}% 短边；深色只抬明度，浅色只压明度，彩度都有软上限。`,
+  ];
+  $("#decisions").innerHTML = lines.map(l => `<li>${l}</li>`).join("");
+}
+
+// ───────────────────────── UI wiring ─────────────────────────
+$("#pairs").innerHTML = PAIRS.map(p => `<button class="chip" data-id="${p.id}"><b>${p.name}</b><i>${p.note}</i></button>`).join("");
+$("#presets").innerHTML = PRESETS.map(p => `<button data-id="${p.id}">${p.name}</button>`).join("");
+function syncButtons() {
+  document.querySelectorAll("#pairs .chip").forEach(b => b.classList.toggle("on", b.dataset.id === state.pair));
+  document.querySelectorAll("#presets button").forEach(b => b.classList.toggle("on", b.dataset.id === state.preset));
+  $("#trio").classList.toggle("focus", !!state.focus);
+  document.querySelectorAll("#trio figure").forEach(f => f.classList.toggle("active", f.dataset.variant === state.focus));
+}
+$("#pairs").addEventListener("click", e => {
+  const b = e.target.closest(".chip"); if (!b) return;
+  state.pair = b.dataset.id; state.sources = PAIRS.find(p => p.id === b.dataset.id).photos.map(sceneCanvas);
+  syncButtons(); render();
+});
+$("#presets").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; state.preset = b.dataset.id; syncButtons(); render(); });
+document.querySelectorAll("aside input").forEach(i => i.addEventListener("input", render));
+document.querySelectorAll("#trio figure").forEach(fig => fig.addEventListener("click", () => {
+  state.focus = state.focus ? null : fig.dataset.variant; syncButtons(); render();
+}));
+
+async function loadFile(file, slot) {
+  if (!file || !file.type.startsWith("image/")) return;
+  const bmp = await createImageBitmap(file, { imageOrientation: "from-image" });
+  const long = 1600, s = Math.min(1, long / Math.max(bmp.width, bmp.height));
+  const cv = document.createElement("canvas"); cv.width = Math.round(bmp.width * s); cv.height = Math.round(bmp.height * s);
+  cv.getContext("2d").drawImage(bmp, 0, 0, cv.width, cv.height);
+  state.sources = state.sources.slice(); state.sources[slot] = cv; state.pair = "custom";
+  syncButtons(); render();
+}
+document.querySelectorAll(".uploads input").forEach(i => i.addEventListener("change", () => { loadFile(i.files[0], +i.dataset.slot); i.value = ""; }));
+document.querySelectorAll("#trio .frame").forEach(frame => {
+  frame.addEventListener("dragover", e => { e.preventDefault(); frame.classList.add("dragover"); });
+  frame.addEventListener("dragleave", () => frame.classList.remove("dragover"));
+  frame.addEventListener("drop", e => {
+    e.preventDefault(); frame.classList.remove("dragover");
+    const files = [...e.dataTransfer.files].filter(f => f.type.startsWith("image/"));
+    if (files.length >= 2) { loadFile(files[0], 0).then(() => loadFile(files[1], 1)); return; }
+    const rect = frame.getBoundingClientRect();
+    loadFile(files[0], (e.clientY - rect.top) / rect.height < 0.5 ? 0 : 1);
+  });
+});
+new ResizeObserver(render).observe($("#trio"));
+syncButtons(); render();
+</script>
+</body>
+</html>

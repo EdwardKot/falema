@@ -89,6 +89,9 @@ class PageRasterizer(
                 material = snapshot.material,
                 strength = snapshot.textureStrength,
                 backdrop = snapshot.backdropFor(page),
+                canvasSize = snapshot.canvas,
+                lightFrames = snapshot.backdropFor(page)?.lightFrames(page, placements).orEmpty(),
+                backdropMaxPixels = BackdropPainter.EXPORT_MAX_PIXELS,
             )
 
             // 2. Placed full-frame photos using exact floating-point geometry
