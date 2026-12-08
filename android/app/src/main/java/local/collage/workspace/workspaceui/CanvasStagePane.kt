@@ -109,7 +109,6 @@ internal fun CanvasStagePane(
     onRandomize: () -> Unit,
     onSmartPair: () -> Unit,
     onToggleKeep: () -> Unit,
-    onHandOffToAgent: () -> Unit,
     onStageOrNewDraft: () -> Unit,
     onDismissPairReason: () -> Unit,
     modifier: Modifier = Modifier,
@@ -628,22 +627,6 @@ internal fun CanvasStagePane(
                             text = if (uiState.isSmartPairing) "取消" else "智能",
                             style = MaterialTheme.typography.labelMedium,
                         )
-                    }
-                }
-
-                // 「交给 AI」: copy a brief for the photo-editing-desk skill; the user attaches the photos
-                TextButton(
-                    onClick = onHandOffToAgent,
-                    enabled = page.slots.any { it.assetId != null },
-                    contentPadding = PaddingValues(horizontal = if (compactTools) 0.dp else 8.dp),
-                    modifier = utilitySize.semantics {
-                        if (compactTools) contentDescription = "交给 AI"
-                    },
-                ) {
-                    Icon(WorkspaceIcons.PaperPlane, contentDescription = null, modifier = Modifier.size(15.dp))
-                    if (!compactTools) {
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text("交给 AI", style = MaterialTheme.typography.labelMedium)
                     }
                 }
 

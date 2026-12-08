@@ -116,7 +116,6 @@ struct WorkspaceEditor: View {
             .help(lockLabel)
             .accessibilityLabel(lockLabel)
             .disabled(!editing.canRetain || editing.page.slots.count < 2)
-            AgentHandoffButton(page: editing.page, library: library, composition: composition)
             stageControl
         }
         .padding(.horizontal, WorkspaceTokens.inset)

@@ -180,52 +180,53 @@ struct CreativeWorkflowTests {
         #expect((paperBytes as Data) != (plainBytes as Data))
     }
 
-    @MainActor @Test func softGradientBackdropIsCalmAnalogousAndTextureFree() throws {
-        func luminance(_ color: BackgroundColor) -> Double {
-            0.2126 * color.red + 0.7152 * color.green + 0.0722 * color.blue
-        }
+    @MainActor @Test func toneOnToneMatFollowsTheGradeAndStaysTextureFree() throws {
         func hueDistance(_ a: BackgroundColor, _ b: BackgroundColor) -> Double {
             let raw = abs(OKLab(a).hueDegrees - OKLab(b).hueDegrees)
             return min(raw, 360 - raw)
         }
 
-        // 1. Everyday photo → airy light gradient; second click (flipped) → deep mat. Night photo defaults deep.
+        // 1. Everyday photo → light mat above its highlights; second click (flipped) → dark mat.
+        //    A night photo defaults to a dark mat close to its own shadows, not a lit brown frame.
         let brightWarm = ColorAssist.syntheticProfile(red: 0.92, green: 0.56, blue: 0.24)
         let darkNight = ColorAssist.syntheticProfile(red: 0.08, green: 0.14, blue: 0.28)
         let lightResult = try #require(ColorAssist.adaptiveBackdrop(from: [(brightWarm, 400)]))
         let deepResult = try #require(ColorAssist.adaptiveBackdrop(from: [(brightWarm, 400)], flipped: true))
         let nightResult = try #require(ColorAssist.adaptiveBackdrop(from: [(darkNight, 400)]))
         #expect(lightResult.backdrop.isValid && deepResult.backdrop.isValid && nightResult.backdrop.isValid)
-        #expect(luminance(lightResult.color) > 0.75)
-        #expect(luminance(deepResult.color) < 0.25)
-        #expect(luminance(nightResult.color) < 0.25)
-        #expect(lightResult.backdrop.blobs.count <= 2)
+        #expect(OKLab(lightResult.color).l >= 0.93)
+        #expect(OKLab(deepResult.color).l <= 0.25)
+        #expect(OKLab(nightResult.color).l <= 0.25 && OKLab(nightResult.color).l >= 0.16)
+        #expect(lightResult.backdrop.blobs.count == 1)
 
-        // 2. Soft, not loud: low chroma everywhere and the stops stay in one analogous family.
+        // 2. A mat, not a colour: very low chroma and a single hue across every stop.
         for result in [lightResult, deepResult, nightResult] {
             for stop in result.backdrop.stops {
-                #expect(OKLab(stop).chroma < 0.08)
-                #expect(hueDistance(stop, result.color) <= 30)
+                #expect(OKLab(stop).chroma < 0.03)
+                #expect(hueDistance(stop, result.color) <= 3)
             }
         }
-        // The warm photo keeps a warm backdrop.
-        let warmHue = OKLab(lightResult.color).hueDegrees
-        #expect(warmHue > 30 && warmHue < 90)
+        // Warm photos get warm paper (pulled toward yellow, never pink); the night photo stays cool.
+        let paperHue = OKLab(lightResult.color).hueDegrees
+        #expect(paperHue > 55 && paperHue < 100)
+        let nightHue = OKLab(nightResult.color).hueDegrees
+        #expect(nightHue > 200 && nightHue < 290)
 
-        // 3. A real secondary hue only nudges the far end of the gradient (≤ 28°), never a rainbow.
-        let orange = ColorAssist.syntheticProfile(red: 0.95, green: 0.45, blue: 0.12)
-        let green = ColorAssist.syntheticProfile(red: 0.32, green: 0.82, blue: 0.20)
-        let dual = try #require(ColorAssist.adaptiveBackdrop(from: [(orange, 300), (green, 180)]))
-        let drift = hueDistance(dual.backdrop.stops[1], dual.backdrop.stops[2])
-        #expect(drift > 8 && drift <= 30)
+        // 3. Vivid accents do not steer the mat: a small all-red photo beside a large teal-grey
+        //    street keeps the cool grade's hue.
+        let tealStreet = ColorAssist.syntheticProfile(red: 0.52, green: 0.60, blue: 0.64)
+        let redChair = ColorAssist.syntheticProfile(red: 0.86, green: 0.10, blue: 0.12)
+        let graded = try #require(ColorAssist.adaptiveBackdrop(from: [(tealStreet, 700), (redChair, 300)]))
+        let gradedHue = OKLab(graded.color).hueDegrees
+        #expect(gradedHue > 180 && gradedHue < 270)
 
-        // 4. Monochrome stays a near-neutral mat.
+        // 4. Black-and-white stays a true neutral mat.
         let brightMono = ColorAssist.syntheticProfile(red: 0.82, green: 0.82, blue: 0.82)
         let darkMono = ColorAssist.syntheticProfile(red: 0.12, green: 0.12, blue: 0.12)
         let lightMono = try #require(ColorAssist.adaptiveBackdrop(from: [(brightMono, 100)]))
         let deepMono = try #require(ColorAssist.adaptiveBackdrop(from: [(darkMono, 100)]))
-        #expect(luminance(lightMono.color) > 0.80 && OKLab(lightMono.color).chroma < 0.015)
-        #expect(luminance(deepMono.color) < 0.25 && OKLab(deepMono.color).chroma < 0.02)
+        #expect(OKLab(lightMono.color).l >= 0.93 && OKLab(lightMono.color).chroma < 0.003)
+        #expect(OKLab(deepMono.color).l <= 0.25 && OKLab(deepMono.color).chroma < 0.003)
 
         // 5. Renderer: deterministic, visibly a gradient, and texture-free (neighbouring pixels differ by ≤ 2/255).
         let canvas = PixelSize(width: 240, height: 320)
@@ -257,7 +258,7 @@ struct CreativeWorkflowTests {
             let topLeft = Int(bytes[0]) + Int(bytes[1]) + Int(bytes[2])
             let last = (imgA.height - 1) * row + (imgA.width - 1) * 4
             let bottomRight = Int(bytes[last]) + Int(bytes[last + 1]) + Int(bytes[last + 2])
-            #expect(topLeft - bottomRight >= 9)
+            #expect(topLeft - bottomRight >= 6)
         }
 
         var solidState = CompositionSnapshot()

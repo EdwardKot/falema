@@ -28,7 +28,6 @@
 - **五种版式与直觉化自由编排**：提供上下双图、单张满宽、错落、网格与自由编排。自由模式支持边缘/中心吸附参考线、四角等比缩放控制点、双指捏合缩放、方向键微调、多选对齐/等距与自定义版式模板。
 - **克制的画廊底色与纸张质感**：支持按画布各照片实际渲染面积加权提取主导色相，生成不发灰的柔和底色（macOS 为无纹理的 OKLab 柔和渐变，再点一次切换深浅）；支持画布吸管取色，以及纯色 / 细纸纹 / 棉纸 / 帘纹纸无缝平铺纹理与强度调节。
 - **整批暂存、审阅与高保真导出**：支持随机配图、端侧智能配对（比较整个文件夹，打开文件夹后在后台预分析）、大图批量审阅、有界并发整批导出、按原批次编号重试与 `.flmproject` 工程文件保存。
-- **交给 AI（可选）**：把当前画布交给 Claude / Codex，用自制 skill「照片选片台」（`photo-editing-desk`）拼成真实的选片台 / 相纸散落场景。macOS 把照片（sRGB JPEG）、`brief.md` 与 `manifest.json` 打包到你选的文件夹；Android 复制一段说明文字，照片在 Agent App 里自己附上。App 本身不调用任何模型、不联网。
 - **原生双端体验**：
   - **macOS 27.2**：SwiftUI + AppKit 原生三栏工作台、Image I/O + Core Graphics / Core Image 渲染管线、静态链接 MozJPEG 4.1.5 与 ISO Gain Map 导出。
   - **Android 17 平板**：Jetpack Compose + Material 3 Adaptive（`WindowSizeClass` 横屏/竖屏/分屏自适应）、本机相册直读 / 系统图库 / SAF 外接读卡器三路导入、AGSL GPU 纸纹、硬件位图缓存、NDK 裁剪版 MozJPEG 4.1.5（16 KB 页对齐）与 Ultra HDR（ISO 21496-1）输出。

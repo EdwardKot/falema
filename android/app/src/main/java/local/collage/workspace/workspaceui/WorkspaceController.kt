@@ -22,8 +22,6 @@ import local.collage.workspace.composition.CollagePage
 import local.collage.workspace.composition.CompositionSnapshot
 import local.collage.workspace.composition.CompositionStore
 import local.collage.workspace.composition.SlotAddress
-import local.collage.workspace.export.AgentHandoffPrompt
-import local.collage.workspace.export.AgentPrompt
 import local.collage.workspace.export.BatchBlockingIssue
 import local.collage.workspace.export.ExportDestination
 import local.collage.workspace.export.ExportScope
@@ -480,19 +478,6 @@ class WorkspaceController(
                 _uiState.update { it.copy(isSmartPairing = false) }
             }
         }
-    }
-
-    /** 「交给 AI」 text for the active canvas; null, with a banner, when the canvas has no photos. */
-    internal fun agentPromptForActivePage(): AgentPrompt? {
-        val snapshot = compositionStore.current
-        val assets = assetLibrary.current.allAssets
-        val names = AgentHandoffPrompt.photoIds(activePage(snapshot)) { it in assets }
-            .map { assets.getValue(it).displayName }
-        if (names.isEmpty()) {
-            showBanner("画布上还没有照片")
-            return null
-        }
-        return AgentPrompt(AgentHandoffPrompt.text(names, snapshot.canvas.clamped, snapshot.preset.title), names.size)
     }
 
     fun toggleEyedropper() {
