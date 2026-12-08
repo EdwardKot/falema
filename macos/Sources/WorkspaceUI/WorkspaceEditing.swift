@@ -35,6 +35,19 @@ final class WorkspaceEditing {
     }
     var assetID: URL?
     var pickingColor = false
+    /// Short confirmation shown in the canvas status capsule, cleared after a moment.
+    private(set) var notice: String?
+    @ObservationIgnored private var noticeTask: Task<Void, Never>?
+
+    func flash(_ text: String) {
+        noticeTask?.cancel()
+        notice = text
+        noticeTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2.5))
+            guard !Task.isCancelled else { return }
+            self?.notice = nil
+        }
+    }
     private var pairingExplanation: (page: CollagePage, text: String)?
     private var retainedPhoto: (address: SlotAddress, photo: URL)?
     private(set) var randomRequestID = UUID()
@@ -127,25 +140,11 @@ final class WorkspaceEditing {
         composition.applyFrames(updates, page: current, action: "微调照片位置", undo: undo)
     }
 
-    func applyPhotoBackground(
-        _ color: BackgroundColor, from sourcePage: CollagePage, replacing background: BackgroundColor, undo: UndoManager?
-    ) {
-        guard page == sourcePage, composition.snapshot.background == background else { return }
-        composition.setBackground(color, undo: undo)
-    }
-
-    func applyPhotoBackdrop(
-        _ backdrop: CanvasBackdrop,
-        fallbackColor: BackgroundColor,
-        from sourcePage: CollagePage,
-        replacingBackground background: BackgroundColor,
-        replacingBackdrop previousBackdrop: CanvasBackdrop?,
-        undo: UndoManager?
-    ) {
-        guard page == sourcePage,
-              composition.snapshot.background == background,
-              composition.snapshot.backdrop == previousBackdrop else { return }
-        composition.setBackdrop(backdrop, fallbackColor: fallbackColor, undo: undo)
+    /// Applies a background computed asynchronously from `sourcePage`'s photos, unless the user
+    /// has since moved to another page or changed that page (its photos or its background).
+    func applyPhotoBackground(_ background: PhotoBackground, from sourcePage: CollagePage, undo: UndoManager?) {
+        guard page == sourcePage else { return }
+        composition.setPhotoBackground(background, page: sourcePage.id, undo: undo)
     }
 
     func placeAsset(_ asset: URL, slot: UUID? = nil, undo: UndoManager?) {

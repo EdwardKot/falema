@@ -1,6 +1,5 @@
 package local.collage.workspace.layout
 
-import local.collage.workspace.colorassist.SoftBackgroundMath
 import local.collage.workspace.export.ExportBatchName
 import local.collage.workspace.imaging.HdrGainmapRemap
 import org.junit.Assert.assertEquals
@@ -76,30 +75,6 @@ class FreeLayoutAndColorTest {
         )
         assertEquals(500.0, res.vertical!!, 1e-6)
         assertEquals(400.0, res.frame.minX, 1e-6)
-    }
-
-    @Test
-    fun areaWeightedSoftBackgroundPreservesDominantHueInsteadOfGrayingOut() {
-        val warmOrange = SoftBackgroundMath.syntheticProfile(red = 0.90, green = 0.45, blue = 0.15)
-        val coolCyan = SoftBackgroundMath.syntheticProfile(red = 0.15, green = 0.65, blue = 0.85)
-
-        // Warm photo has 3x larger area -> background should lean clearly warm, not neutral gray
-        val bg = SoftBackgroundMath.softBackground(
-            listOf(
-                SoftBackgroundMath.WeightedProfile(warmOrange, area = 300.0),
-                SoftBackgroundMath.WeightedProfile(coolCyan, area = 100.0),
-            ),
-        )!!
-        assertTrue("Expected warm tint (r > b), got $bg", bg.red > bg.blue + 0.08)
-        assertTrue("Expected airy daylight paper luminance, got $bg", bg.relativeLuminance > 0.72)
-
-        // Night/low-key photo -> rich dark gallery mat
-        val nightBlue = SoftBackgroundMath.syntheticProfile(red = 0.06, green = 0.10, blue = 0.24)
-        val darkBg = SoftBackgroundMath.softBackground(
-            listOf(SoftBackgroundMath.WeightedProfile(nightBlue, area = 100.0)),
-        )!!
-        assertTrue("Expected dark gallery mat, got $darkBg", darkBg.relativeLuminance < 0.35)
-        assertTrue("Expected cool dark blue bias (b > r), got $darkBg", darkBg.blue > darkBg.red + 0.03)
     }
 
     @Test

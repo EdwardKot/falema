@@ -15,7 +15,7 @@ final class ProjectSession {
         if let saved { return snapshot != saved || folders != savedFolders }
         return !snapshot.referencedAssets.isEmpty || !snapshot.stagedPages.isEmpty
             || snapshot.canvas != PublicationPreset.xiaohongshu.canvas || !folders.isEmpty
-            || snapshot.background != .paper || snapshot.backdrop != nil || snapshot.material != .plain || snapshot.textureStrength != 1 || !snapshot.preservesHDR
+            || snapshot.background != .paper || snapshot.material != .plain || snapshot.textureStrength != 1 || !snapshot.preservesHDR
             || snapshot.preset != .xiaohongshu || snapshot.arrangement != PublicationPreset.xiaohongshu.arrangement
             || snapshot.draft.template != .stacked || snapshot.draft.slots.count != 2
     }
@@ -50,6 +50,7 @@ final class ProjectSession {
             try Task.checkCancellation()
             var snapshot = project.snapshot
             snapshot.replaceAssetReferences(restored.originalIDs)
+            snapshot.migrateLegacyBackdrop()
             library.install(restored, archive: project.sources)
             composition.installProject(snapshot, undo: undo)
             editing.choosePage(project.selectedPage)

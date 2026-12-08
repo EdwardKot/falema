@@ -152,7 +152,8 @@ internal fun CanvasStagePane(
                 val haptics = LocalHapticFeedback.current
 
                 PaperCanvasSurface(
-                    background = snapshot.background,
+                    background = snapshot.backgroundFor(page),
+                    backdrop = snapshot.backdropFor(page),
                     material = snapshot.material,
                     strength = snapshot.textureStrength,
                     elevation = 16.dp,
@@ -211,7 +212,7 @@ internal fun CanvasStagePane(
                         },
                 ) {
                     val accentColor = MaterialTheme.colorScheme.primary
-                    val isDarkPaper = snapshot.background.isDark
+                    val isDarkPaper = snapshot.backgroundFor(page).isDark
                     val guideStrokeColor = if (isDarkPaper) {
                         Color.White.copy(alpha = 0.34f)
                     } else {

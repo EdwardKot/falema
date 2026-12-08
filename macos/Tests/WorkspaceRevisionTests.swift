@@ -115,7 +115,7 @@ struct WorkspaceRevisionTests {
         let cleared = model.snapshot
         undo.beginUndoGrouping()
         model.spacingGesture(false, undo: undo)
-        model.setBackground(.charcoal, undo: undo)
+        model.setBackground(.charcoal, page: model.snapshot.draft.id, undo: undo)
         undo.endUndoGrouping()
 
         #expect(undo.undoActionName == "背景色")
@@ -129,7 +129,7 @@ struct WorkspaceRevisionTests {
         #expect(model.usage.isEmpty)
     }
 
-    @MainActor @Test func delayedBackgroundColorRespectsTheActivePageAndManualSelection() {
+    @MainActor @Test func delayedPhotoBackgroundOnlyLandsOnTheUnchangedSourcePage() {
         let model = Composition()
         let editing = WorkspaceEditing(composition: model, library: AssetLibrary())
         let photo = URL(fileURLWithPath: "/sample.jpg")
@@ -138,26 +138,87 @@ struct WorkspaceRevisionTests {
         }
         let source = model.snapshot.draft
         model.stageDraft(undo: nil)
-        let sampled = BackgroundColor(red: 0.3, green: 0.4, blue: 0.5)
+        let sampled = PhotoBackground(color: BackgroundColor(red: 0.3, green: 0.4, blue: 0.5))
 
-        editing.applyPhotoBackground(sampled, from: source, replacing: .paper, undo: nil)
-        #expect(model.snapshot.background == .paper)
+        // The user moved on to the new draft before sampling finished.
+        editing.applyPhotoBackground(sampled, from: source, undo: nil)
+        #expect(model.snapshot.page(source.id)?.photoBackground == nil)
         editing.choosePage(source.id)
-        model.setBackground(.charcoal, undo: nil)
-        editing.applyPhotoBackground(sampled, from: source, replacing: .paper, undo: nil)
-        #expect(model.snapshot.background == .charcoal)
+        editing.applyPhotoBackground(sampled, from: source, undo: nil)
+        #expect(model.snapshot.page(source.id)?.photoBackground == sampled)
+        #expect(model.snapshot.background(for: model.snapshot.page(source.id)!) == sampled.color)
+        #expect(model.snapshot.background == .paper)
 
+        // A swatch replaces the page's sampled colour; a stale sample cannot bring it back.
+        let sampledPage = model.snapshot.page(source.id)!
+        model.setBackground(.charcoal, page: source.id, undo: nil)
+        #expect(model.snapshot.page(source.id)?.photoBackground == nil)
+        editing.applyPhotoBackground(sampled, from: sampledPage, undo: nil)
+        #expect(model.snapshot.page(source.id)?.photoBackground == nil)
+
+        // Emptying a page drops whatever it derived from its photos.
+        editing.applyPhotoBackground(sampled, from: model.snapshot.page(source.id)!, undo: nil)
         model.clearPage(source.id, undo: nil)
-        editing.applyPhotoBackground(sampled, from: source, replacing: .charcoal, undo: nil)
-        #expect(model.snapshot.background == .charcoal)
-        for slot in source.slots { model.place(photo, page: source.id, slot: slot.id, undo: nil) }
-        editing.applyPhotoBackground(sampled, from: source, replacing: .charcoal, undo: nil)
-        #expect(model.snapshot.background == sampled)
+        #expect(model.snapshot.page(source.id)?.photoBackground == nil)
+        model.setPhotoBackground(sampled, page: source.id, undo: nil)
+        #expect(model.snapshot.page(source.id)?.photoBackground == nil)
+    }
 
-        let otherPhoto = URL(fileURLWithPath: "/suggested.jpg")
-        model.place(otherPhoto, page: source.id, slot: source.slots[0].id, undo: nil)
-        editing.applyPhotoBackground(.paper, from: source, replacing: sampled, undo: nil)
-        #expect(model.snapshot.background == sampled)
+    @MainActor @Test func everyNewSetStartsOnTheBaseBackground() throws {
+        let model = Composition()
+        let first = URL(fileURLWithPath: "/a.jpg")
+        let second = URL(fileURLWithPath: "/b.jpg")
+        let draft = model.snapshot.draft
+        for slot in draft.slots { model.place(first, page: draft.id, slot: slot.id, undo: nil) }
+        let mat = PhotoBackground(
+            color: BackgroundColor(red: 0.12, green: 0.1, blue: 0.09),
+            backdrop: CanvasBackdrop(stops: [.charcoal, .paper], angle: 1, blobs: [])
+        )
+        model.setPhotoBackground(mat, page: draft.id, undo: nil)
+
+        // Staging keeps the mat on the staged set and opens a plain draft for the next one.
+        model.stageDraft(undo: nil)
+        let staged = try #require(model.snapshot.stagedPages.first)
+        #expect(staged.photoBackground == mat)
+        #expect(model.snapshot.draft.photoBackground == nil)
+        #expect(model.snapshot.backdrop(for: model.snapshot.draft) == nil)
+        #expect(model.snapshot.background(for: model.snapshot.draft) == .paper)
+
+        // Smart pairing or random pairing replacing the set also falls back to the base.
+        let next = model.snapshot.draft
+        for slot in next.slots { model.place(first, page: next.id, slot: slot.id, undo: nil) }
+        model.setPhotoBackground(mat, page: next.id, undo: nil)
+        let undo = UndoManager()
+        undo.groupsByEvent = false
+        undo.beginUndoGrouping()
+        model.applyPair(Dictionary(uniqueKeysWithValues: next.slots.map { ($0.id, second) }),
+                        to: next.id, action: "智能配对", undo: undo)
+        undo.endUndoGrouping()
+        #expect(model.snapshot.draft.photoBackground == nil)
+        #expect(model.snapshot.page(staged.id)?.photoBackground == mat)
+        undo.undo()
+        #expect(model.snapshot.draft.photoBackground == mat)
+    }
+
+    @MainActor @Test func legacyProjectBackdropMovesOntoItsPages() throws {
+        var state = CompositionSnapshot()
+        let photo = URL(fileURLWithPath: "/a.jpg")
+        for slot in state.draft.slots { state.setAsset(photo, at: SlotAddress(page: state.draft.id, slot: slot.id)) }
+        var json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(state)) as? [String: Any])
+        let fallback = BackgroundColor(red: 0.9, green: 0.88, blue: 0.85)
+        let legacy = CanvasBackdrop(stops: [fallback, .paper], angle: 1, blobs: [])
+        json["background"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(fallback))
+        json["backdrop"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(legacy))
+        var decoded = try JSONDecoder().decode(
+            CompositionSnapshot.self, from: JSONSerialization.data(withJSONObject: json)
+        )
+        decoded.migrateLegacyBackdrop()
+        #expect(decoded.background == .paper)
+        #expect(decoded.draft.photoBackground == PhotoBackground(color: fallback, backdrop: legacy))
+        let reencoded = try #require(
+            JSONSerialization.jsonObject(with: JSONEncoder().encode(decoded)) as? [String: Any]
+        )
+        #expect(reencoded["backdrop"] == nil)
     }
 
     @MainActor @Test func customPresetsPersistAndRestoreEditableParameters() throws {
@@ -171,13 +232,13 @@ struct WorkspaceRevisionTests {
         model.setCanvasWidth(1600, undo: nil)
         model.setCanvasHeight(1000, undo: nil)
         model.setSpacing(\.gap, pixels: 42, undo: nil)
-        model.setBackground(.charcoal, undo: nil)
+        model.setBackground(.charcoal, page: model.snapshot.draft.id, undo: nil)
         try library.save("横幅", from: model.snapshot)
 
         let restored = CustomPresetLibrary(defaults: defaults)
         let preset = try #require(restored.presets.first)
         model.setPreset(.moments, undo: nil)
-        model.setBackground(.paper, undo: nil)
+        model.setBackground(.paper, page: model.snapshot.draft.id, undo: nil)
         model.applyPreset(preset, undo: nil)
         #expect(model.snapshot.preset == .custom)
         #expect(model.snapshot.canvas == PixelSize(width: 1600, height: 1000))

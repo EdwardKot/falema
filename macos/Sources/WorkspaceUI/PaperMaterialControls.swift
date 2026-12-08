@@ -2,6 +2,7 @@ import SwiftUI
 
 struct PaperMaterialControls: View {
     let composition: Composition
+    let page: CollagePage
     @Environment(\.undoManager) private var undo
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var expanded = false
@@ -13,7 +14,7 @@ struct PaperMaterialControls: View {
 
     var body: some View {
         let current = composition.snapshot.material
-        let background = composition.snapshot.background
+        let background = composition.snapshot.background(for: page)
         let strengthValue = composition.snapshot.textureStrength
 
         VStack(alignment: .leading, spacing: WorkspaceTokens.gap) {
@@ -51,7 +52,7 @@ struct PaperMaterialControls: View {
                             HStack(spacing: WorkspaceTokens.gap) {
                                 CanvasBackgroundView(
                                     color: background,
-                                    backdrop: composition.snapshot.backdrop,
+                                    backdrop: composition.snapshot.backdrop(for: page),
                                     canvasSize: PixelSize(width: 128, height: 128),
                                     material: material,
                                     strength: material == .plain ? 0 : max(0.65, strengthValue)

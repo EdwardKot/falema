@@ -1,6 +1,7 @@
 package local.collage.workspace.workspaceui
 
 import android.graphics.Paint
+import android.graphics.RectF
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -20,6 +21,7 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import local.collage.workspace.composition.BackgroundColor
+import local.collage.workspace.composition.CanvasBackdrop
 import local.collage.workspace.composition.CanvasMaterial
 import local.collage.workspace.designsystem.WorkspaceTokens
 import local.collage.workspace.imaging.CanvasPaper
@@ -32,7 +34,8 @@ fun BackgroundColor.toComposeColor(): Color = Color(
 )
 
 /**
- * Physical paper surface with Android 17 AGSL RuntimeShader paper grain and 3-layer elevation.
+ * Physical paper surface with Android 17 AGSL RuntimeShader paper grain (or the soft backdrop
+ * gradient) and 3-layer elevation.
  * Owned by workspaceui (consuming imaging.CanvasPaper) so designsystem remains pure UI primitives.
  */
 @Composable
@@ -41,6 +44,7 @@ fun PaperCanvasSurface(
     material: CanvasMaterial,
     strength: Double,
     modifier: Modifier = Modifier,
+    backdrop: CanvasBackdrop? = null,
     elevation: Dp = 14.dp,
     cornerRadius: Dp = 2.dp,
     canvasScale: Float = 1f,
@@ -53,8 +57,8 @@ fun PaperCanvasSurface(
     } else {
         Color.Black.copy(alpha = 0.11f)
     }
-    val agslPaint = remember(background, material, strength, canvasScale) {
-        if (material == CanvasMaterial.Plain || strength <= 0.001) {
+    val agslPaint = remember(background, material, strength, canvasScale, backdrop) {
+        if (backdrop != null || material == CanvasMaterial.Plain || strength <= 0.001) {
             null
         } else {
             Paint().apply {
@@ -80,7 +84,22 @@ fun PaperCanvasSurface(
             .background(background.toComposeColor())
             .border(WorkspaceTokens.Hairline, hairlineBorderColor, shape),
     ) {
-        if (agslPaint != null) {
+        if (backdrop != null) {
+            // Same drawing path as export: gradient, glow, then the tiled grain at output density.
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                drawIntoCanvas { canvas ->
+                    CanvasPaper.drawBackground(
+                        canvas = canvas.nativeCanvas,
+                        bounds = RectF(0f, 0f, size.width, size.height),
+                        background = background,
+                        material = material,
+                        strength = strength,
+                        backdrop = backdrop,
+                        textureScale = canvasScale,
+                    )
+                }
+            }
+        } else if (agslPaint != null) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 drawIntoCanvas { canvas ->
                     canvas.nativeCanvas.drawRect(0f, 0f, size.width, size.height, agslPaint)

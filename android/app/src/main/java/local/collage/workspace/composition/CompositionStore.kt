@@ -184,8 +184,20 @@ class CompositionStore(
         }
     }
 
-    fun setBackground(color: BackgroundColor) {
-        edit("背景色") { it.copy(background = color.clamped()) }
+    /** Sets the base background and drops [pageId]'s photo-derived one so the choice shows at once. */
+    fun setBackground(color: BackgroundColor, pageId: String) {
+        edit("背景色") { state ->
+            state.copy(background = color.clamped())
+                .withUpdatedPage(pageId) { it.copy(photoBackground = null) }
+        }
+    }
+
+    /** Gives one page a background derived from its own photos (eyedropper or 柔和底色). */
+    fun setPhotoBackground(background: PhotoBackground, pageId: String) {
+        if (!background.isValid || current.page(pageId)?.hasPhotos != true) return
+        edit(if (background.backdrop == null) "取色背景" else "柔和底色") { state ->
+            state.withUpdatedPage(pageId) { it.copy(photoBackground = background) }
+        }
     }
 
     fun setMaterial(material: CanvasMaterial) {
@@ -369,9 +381,13 @@ class CompositionStore(
         }
     }
 
-    fun applyPageTemplate(definition: PageTemplateDefinition, pageId: String): Boolean {
+    /**
+     * Rearranges the page to [definition]. An imported template's [canvas] also sets the canvas
+     * proportion and base background, all as one undoable step.
+     */
+    fun applyPageTemplate(definition: PageTemplateDefinition, pageId: String, canvas: TemplateCanvas? = null): Boolean {
         val page = current.page(pageId) ?: return false
-        if (!definition.isValid) return false
+        if (!definition.isValid || canvas?.isValid == false) return false
         val placedCount = page.slots.count { it.assetId != null }
         if (placedCount > definition.frames.size) return false
 
@@ -379,13 +395,17 @@ class CompositionStore(
         val fitsInPlace = keptPrefix.count { it.assetId != null } == placedCount
         val reusable = if (fitsInPlace) keptPrefix else page.slots.filter { it.assetId != null }
 
-        edit("应用版式模板") { state ->
-            state.withUpdatedPage(pageId) { target ->
+        edit(if (canvas == null) "应用版式模板" else "应用版式") { state ->
+            (canvas?.let(state::withCanvas) ?: state).withUpdatedPage(pageId) { target ->
                 val nextSlots = definition.frames.mapIndexed { index, frame ->
                     val base = reusable.getOrNull(index) ?: PhotoSlot()
                     base.copy(freeFrame = frame)
                 }
-                target.copy(template = definition.layout, slots = nextSlots)
+                target.copy(
+                    template = definition.layout,
+                    slots = nextSlots,
+                    photoBackground = if (canvas?.background != null) null else target.photoBackground,
+                )
             }
         }
         return true
@@ -416,11 +436,13 @@ class CompositionStore(
         return true
     }
 
+    /** A new set of photos starts on the base background, never on the previous set's colours. */
     fun applyPair(photos: Map<String, String>, pageId: String, actionName: String) {
         if (photos.isEmpty()) return
         edit(actionName) { state ->
             state.withUpdatedPage(pageId) { target ->
                 target.copy(
+                    photoBackground = null,
                     slots = target.slots.map { slot ->
                         val nextAsset = photos[slot.id]
                         if (nextAsset != null) slot.copy(assetId = nextAsset) else slot

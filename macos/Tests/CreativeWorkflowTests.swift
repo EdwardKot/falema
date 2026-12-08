@@ -266,7 +266,7 @@ struct CreativeWorkflowTests {
         solidState.background = darkResult.color
         let solidRender = try PageRasterizer.render(solidState.draft, state: solidState, assets: [:]).sdr
         var gradientState = solidState
-        gradientState.backdrop = darkResult.backdrop
+        gradientState.draft.photoBackground = PhotoBackground(color: darkResult.color, backdrop: darkResult.backdrop)
         let gradientRender = try PageRasterizer.render(gradientState.draft, state: gradientState, assets: [:]).sdr
         #expect((gradientRender.dataProvider?.data as Data?) != (solidRender.dataProvider?.data as Data?))
 
@@ -280,21 +280,26 @@ struct CreativeWorkflowTests {
 
         // 6. Composition undo + solid color clears the backdrop + Codable round-trip.
         let model = Composition()
+        let page = model.snapshot.draft.id
+        for slot in model.snapshot.draft.slots {
+            model.place(URL(fileURLWithPath: "/sample.jpg"), page: page, slot: slot.id, undo: nil)
+        }
         let undo = UndoManager()
         undo.groupsByEvent = false
         undo.beginUndoGrouping()
-        model.setBackdrop(darkResult.backdrop, fallbackColor: darkResult.color, undo: undo)
+        model.setPhotoBackground(PhotoBackground(color: darkResult.color, backdrop: darkResult.backdrop), page: page, undo: undo)
         undo.endUndoGrouping()
-        #expect(model.snapshot.backdrop == darkResult.backdrop)
-        #expect(model.snapshot.background == darkResult.color)
+        #expect(model.snapshot.backdrop(for: model.snapshot.draft) == darkResult.backdrop)
+        #expect(model.snapshot.background(for: model.snapshot.draft) == darkResult.color)
+        #expect(model.snapshot.background == .paper)
 
         let encoded = try JSONEncoder().encode(model.snapshot)
         let decoded = try JSONDecoder().decode(CompositionSnapshot.self, from: encoded)
-        #expect(decoded.backdrop == darkResult.backdrop)
+        #expect(decoded.backdrop(for: decoded.draft) == darkResult.backdrop)
 
-        model.setBackground(.paper, undo: nil)
-        #expect(model.snapshot.backdrop == nil)
+        model.setBackground(.paper, page: page, undo: nil)
+        #expect(model.snapshot.backdrop(for: model.snapshot.draft) == nil)
         undo.undo()
-        #expect(model.snapshot.backdrop == nil)
+        #expect(model.snapshot.backdrop(for: model.snapshot.draft) == nil)
     }
 }

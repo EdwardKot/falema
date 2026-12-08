@@ -7,7 +7,6 @@ struct CustomPreset: Codable, Identifiable {
     let canvas: PixelSize
     let arrangement: Arrangement
     let background: BackgroundColor
-    var backdrop: CanvasBackdrop? = nil
     var material: CanvasMaterial?
     var paperStrength: Double?
 }
@@ -32,7 +31,7 @@ final class CustomPresetLibrary {
         let existing = presets.first { $0.name == title }
         let preset = CustomPreset(
             id: existing?.id ?? UUID(), name: title, canvas: snapshot.canvas,
-            arrangement: snapshot.arrangement, background: snapshot.background, backdrop: snapshot.backdrop,
+            arrangement: snapshot.arrangement, background: snapshot.background,
             material: snapshot.material, paperStrength: snapshot.paperStrength
         )
         var next = presets.filter { $0.id != preset.id }

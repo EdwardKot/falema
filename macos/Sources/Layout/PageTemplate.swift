@@ -17,6 +17,13 @@ struct FreePhotoFrame: Codable, Hashable {
     let width: Double
     let height: Double
 
+    init(x: Double, y: Double, width: Double, height: Double) {
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+    }
+
     init(rect: CGRect, canvas: PixelSize) {
         x = rect.minX / Double(canvas.width)
         y = rect.minY / Double(canvas.height)

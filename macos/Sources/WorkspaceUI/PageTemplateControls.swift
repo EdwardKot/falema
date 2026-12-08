@@ -33,7 +33,7 @@ struct PageTemplateControls: View {
                 .disabled(editing.selectedSlots.count != 1 || editing.selectedAddress == nil || page.slots.count <= page.template.initialCount)
 
                 if let templates {
-                    SavedPageTemplateControls(library: templates, composition: composition, editing: editing)
+                    SavedPageTemplateControls(library: templates, composition: composition, editing: editing, assets: assets)
                         .controlSize(.small)
                 }
             }

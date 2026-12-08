@@ -81,13 +81,14 @@ class PageRasterizer(
             val canvas = Canvas(outputBitmap)
             val fullBounds = RectF(0f, 0f, canvasWidth.toFloat(), canvasHeight.toFloat())
 
-            // 1. Background color + procedural paper grain
+            // 1. Page background (solid or soft gradient) + procedural paper grain
             CanvasPaper.drawBackground(
                 canvas = canvas,
                 bounds = fullBounds,
-                background = snapshot.background,
+                background = snapshot.backgroundFor(page),
                 material = snapshot.material,
                 strength = snapshot.textureStrength,
+                backdrop = snapshot.backdropFor(page),
             )
 
             // 2. Placed full-frame photos using exact floating-point geometry

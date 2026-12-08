@@ -159,4 +159,49 @@ class CompositionStoreTest {
         assertTrue(proposal["s2"] in setOf("a3", "a4"))
         assertNotEquals("a1", proposal["s2"])
     }
+
+    @Test
+    fun everyNewSetStartsOnTheBaseBackground() {
+        val store = CompositionStore()
+        val draft = store.current.draft
+        val mat = PhotoBackground(
+            color = BackgroundColor(0.12, 0.10, 0.09),
+            backdrop = CanvasBackdrop(stops = listOf(BackgroundColor.Charcoal, BackgroundColor.Paper), angle = 1.0),
+        )
+        // An empty canvas cannot take a photo background.
+        store.setPhotoBackground(mat, draft.id)
+        assertEquals(null, store.current.draft.photoBackground)
+
+        draft.slots.forEach { store.place("a", draft.id, it.id) }
+        store.setPhotoBackground(mat, draft.id)
+        assertEquals(mat.backdrop, store.current.backdropFor(store.current.draft))
+        assertEquals(mat.color, store.current.backgroundFor(store.current.draft))
+        assertEquals(BackgroundColor.Paper, store.current.background)
+
+        // Staging keeps the mat on the staged set and opens a plain draft for the next one.
+        assertTrue(store.stageDraft())
+        val staged = store.current.stagedPages.single()
+        assertEquals(mat, staged.photoBackground)
+        assertEquals(null, store.current.draft.photoBackground)
+        assertEquals(BackgroundColor.Paper, store.current.backgroundFor(store.current.draft))
+
+        // Smart or random pairing replacing the set falls back to the base too, and undo restores it.
+        val next = store.current.draft
+        next.slots.forEach { store.place("a", next.id, it.id) }
+        store.setPhotoBackground(mat, next.id)
+        store.applyPair(next.slots.associate { it.id to "b" }, next.id, "智能配对")
+        assertEquals(null, store.current.draft.photoBackground)
+        assertEquals(mat, store.current.page(staged.id)?.photoBackground)
+        assertTrue(store.undo())
+        assertEquals(mat, store.current.draft.photoBackground)
+
+        // A swatch replaces only this page's photo background; clearing drops it too.
+        store.setBackground(BackgroundColor.Charcoal, next.id)
+        assertEquals(null, store.current.draft.photoBackground)
+        assertEquals(BackgroundColor.Charcoal, store.current.background)
+        assertEquals(mat, store.current.page(staged.id)?.photoBackground)
+        store.setPhotoBackground(mat, staged.id)
+        store.clearPage(staged.id)
+        assertEquals(null, store.current.page(staged.id)?.photoBackground)
+    }
 }

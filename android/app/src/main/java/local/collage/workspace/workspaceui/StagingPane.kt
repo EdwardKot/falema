@@ -384,7 +384,8 @@ internal fun MiniPagePreview(
     }
 
     PaperCanvasSurface(
-        background = snapshot.background,
+        background = snapshot.backgroundFor(page),
+        backdrop = snapshot.backdropFor(page),
         material = snapshot.material,
         strength = snapshot.textureStrength,
         elevation = 2.dp,

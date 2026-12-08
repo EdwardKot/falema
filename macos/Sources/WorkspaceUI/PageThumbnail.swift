@@ -12,8 +12,8 @@ struct PageThumbnail: View {
         let state = batch.snapshot
         ZStack(alignment: .topLeading) {
             CanvasBackgroundView(
-                color: state.background,
-                backdrop: state.backdrop,
+                color: state.background(for: page),
+                backdrop: state.backdrop(for: page),
                 canvasSize: state.canvas,
                 material: state.material,
                 strength: state.textureStrength,

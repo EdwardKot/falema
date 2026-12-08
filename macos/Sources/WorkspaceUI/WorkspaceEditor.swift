@@ -56,12 +56,12 @@ struct WorkspaceEditor: View {
         let text: String? = if editing.pickingColor {
             "点击照片取色 · Esc 退出"
         } else {
-            editing.pairReason
+            editing.notice ?? editing.pairReason
         }
         Group {
             if let text {
                 HStack(spacing: WorkspaceTokens.unit + 2) {
-                    Image(systemName: editing.pickingColor ? "eyedropper" : "sparkles")
+                    Image(systemName: editing.pickingColor ? "eyedropper" : editing.notice != nil ? "checkmark.circle" : "sparkles")
                         .font(.caption)
                         .foregroundStyle(Color.accentColor)
                     Text(text)
@@ -84,11 +84,10 @@ struct WorkspaceEditor: View {
     private func sample(_ photo: PhotoAsset, point: CGPoint) {
         sampling?.cancel()
         let source = editing.page
-        let background = composition.snapshot.background
         editing.pickingColor = false
         sampling = Task {
             guard let color = await colors.sample(photo, at: point), !Task.isCancelled else { return }
-            editing.applyPhotoBackground(color, from: source, replacing: background, undo: undo)
+            editing.applyPhotoBackground(PhotoBackground(color: color), from: source, undo: undo)
         }
     }
 

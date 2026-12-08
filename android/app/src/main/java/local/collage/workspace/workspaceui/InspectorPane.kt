@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -53,6 +54,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import local.collage.workspace.composition.BackgroundColor
+import local.collage.workspace.composition.CanvasBackdrop
 import local.collage.workspace.composition.CanvasMaterial
 import local.collage.workspace.composition.CollagePage
 import local.collage.workspace.composition.CompositionSnapshot
@@ -74,6 +76,7 @@ import local.collage.workspace.layout.PhotoAlignment
 import local.collage.workspace.layout.PixelSize
 import local.collage.workspace.layout.RectD
 import local.collage.workspace.presetlibrary.CustomPreset
+import local.collage.workspace.presetlibrary.LayoutExchange
 import local.collage.workspace.presetlibrary.SavedPageTemplate
 import kotlin.math.floor
 import kotlin.math.roundToInt
@@ -103,6 +106,8 @@ fun InspectorPane(
     onAddSlot: () -> Unit,
     onRemoveSelectedSlot: () -> Unit,
     onOpenSaveTemplate: () -> Unit,
+    onCopyLayout: () -> Unit,
+    onImportLayout: () -> Unit,
     onApplySavedTemplate: (SavedPageTemplate) -> Unit,
     onDeleteSavedTemplate: (String) -> Unit,
     onFitCanvasToPhoto: (PixelSize) -> Unit,
@@ -283,6 +288,22 @@ fun InspectorPane(
                                     onOpenSaveTemplate()
                                 },
                             )
+                            if (LayoutExchange.MENU_ENABLED) {
+                                DropdownMenuItem(
+                                    text = { Text("复制当前版式") },
+                                    onClick = {
+                                        templateMenuOpen = false
+                                        onCopyLayout()
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("从剪贴板导入版式…") },
+                                    onClick = {
+                                        templateMenuOpen = false
+                                        onImportLayout()
+                                    },
+                                )
+                            }
                             if (savedTemplates.isNotEmpty()) {
                                 HorizontalDivider()
                                 savedTemplates.forEach { saved ->
@@ -529,6 +550,9 @@ fun InspectorPane(
 
         // 4. Background (Swatches + Custom Picker + Area-Weighted Soft BG + Eyedropper + Collapsible Paper Material)
         val hasPhotos = placedCount > 0
+        val pageBackground = snapshot.backgroundFor(page)
+        val usesBaseBackground = page.photoBackground == null
+        val softBackdropActive = page.photoBackground?.backdrop != null
         InspectorSection(title = "背景") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -537,19 +561,19 @@ fun InspectorPane(
             ) {
                 ColorSwatchButton(
                     color = BackgroundColor.Paper.toComposeColor(),
-                    selected = snapshot.background == BackgroundColor.Paper,
+                    selected = usesBaseBackground && pageBackground == BackgroundColor.Paper,
                     label = "浅灰白",
                     onClick = { onSetBackground(BackgroundColor.Paper) },
                 )
                 ColorSwatchButton(
                     color = BackgroundColor.Charcoal.toComposeColor(),
-                    selected = snapshot.background == BackgroundColor.Charcoal,
+                    selected = usesBaseBackground && pageBackground == BackgroundColor.Charcoal,
                     label = "深炭灰",
                     onClick = { onSetBackground(BackgroundColor.Charcoal) },
                 )
                 // Custom color wheel / picker button showing active color if custom
-                val isCustomColor = snapshot.background != BackgroundColor.Paper &&
-                    snapshot.background != BackgroundColor.Charcoal
+                val isCustomColor = usesBaseBackground && pageBackground != BackgroundColor.Paper &&
+                    pageBackground != BackgroundColor.Charcoal
                 Box(
                     modifier = Modifier
                         .size(34.dp)
@@ -570,7 +594,7 @@ fun InspectorPane(
                             .clip(CircleShape)
                             .background(
                                 if (isCustomColor) {
-                                    snapshot.background.toComposeColor()
+                                    pageBackground.toComposeColor()
                                 } else {
                                     MaterialTheme.colorScheme.surfaceContainerHigh
                                 },
@@ -582,7 +606,7 @@ fun InspectorPane(
                             imageVector = WorkspaceIcons.Palette,
                             contentDescription = "自定义颜色",
                             tint = if (isCustomColor) {
-                                if (snapshot.background.isDark) Color.White else Color.Black
+                                if (pageBackground.isDark) Color.White else Color.Black
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant
                             },
@@ -593,10 +617,18 @@ fun InspectorPane(
 
                 Spacer(modifier = Modifier.weight(1f))
 
-                // Area-weighted soft background generator
+                // Tone-on-tone gallery mat; tapping again while it shows swaps light and deep.
                 FilledTonalButton(
                     onClick = onGenerateSoftBackground,
                     enabled = hasPhotos && !uiState.isComputingSoftBg,
+                    colors = if (softBackdropActive) {
+                        ButtonDefaults.filledTonalButtonColors(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
+                    } else {
+                        ButtonDefaults.filledTonalButtonColors()
+                    },
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                     modifier = Modifier.height(32.dp),
                 ) {
@@ -645,7 +677,8 @@ fun InspectorPane(
 
             // Collapsible Paper Texture section (macOS v0.0.11 default collapsed)
             PaperMaterialDrawer(
-                background = snapshot.background,
+                background = pageBackground,
+                backdrop = snapshot.backdropFor(page),
                 material = snapshot.material,
                 strength = snapshot.textureStrength,
                 onSelectMaterial = onSetMaterial,
@@ -921,6 +954,7 @@ private fun SlimStudioSlider(
 @Composable
 private fun PaperMaterialDrawer(
     background: BackgroundColor,
+    backdrop: CanvasBackdrop?,
     material: CanvasMaterial,
     strength: Double,
     onSelectMaterial: (CanvasMaterial) -> Unit,
@@ -994,6 +1028,7 @@ private fun PaperMaterialDrawer(
                                     ) {
                                         PaperCanvasSurface(
                                             background = background,
+                                            backdrop = backdrop,
                                             material = item,
                                             strength = if (item == CanvasMaterial.Plain) 0.0 else strength.coerceAtLeast(0.65),
                                             elevation = 1.dp,

@@ -12,7 +12,7 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.coroutineContext
 
 /**
- * Sole owner of photo color profiling, area-weighted muted background generation,
+ * Sole owner of photo color profiling, the tone-on-tone backdrop,
  * and canvas eyedropper pixel sampling.
  */
 class ColorAssistEngine(
@@ -70,15 +70,19 @@ class ColorAssistEngine(
         return profile
     }
 
-    suspend fun mutedBackground(contributions: List<Contribution>): BackgroundColor? {
+    /** Tone-on-tone gallery mat for the placed photos; `null` if any photo cannot be read. */
+    suspend fun adaptiveBackdrop(
+        contributions: List<Contribution>,
+        flipped: Boolean,
+    ): SoftBackgroundMath.BackdropResult? {
         if (contributions.isEmpty()) return null
         val weighted = ArrayList<SoftBackgroundMath.WeightedProfile>(contributions.size)
         for (item in contributions) {
             coroutineContext.ensureActive()
-            val profile = profileOf(item.assetId) ?: continue
+            val profile = profileOf(item.assetId) ?: return null
             weighted.add(SoftBackgroundMath.WeightedProfile(profile = profile, area = item.area))
         }
-        return SoftBackgroundMath.softBackground(weighted)
+        return SoftBackgroundMath.adaptiveBackdrop(weighted, flipped)
     }
 
     /**

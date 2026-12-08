@@ -99,27 +99,28 @@ struct InspectorPane: View {
                     let sourcePage = editing.page
                     let photoIDs = sourcePage.slots.compactMap(\.assetID)
                     let hasReadablePhoto = photoIDs.contains { assets[$0] != nil }
-                    let background = composition.snapshot.background
-                    let activeBackdrop = composition.snapshot.backdrop
+                    let background = composition.snapshot.background(for: sourcePage)
+                    let activeBackdrop = sourcePage.photoBackground?.backdrop
+                    let usesBase = sourcePage.photoBackground == nil
 
                     HStack(spacing: WorkspaceTokens.gap) {
                         ColorSwatchButton(
                             title: "浅灰白",
                             color: BackgroundColor.paper.swiftUIColor,
-                            selected: activeBackdrop == nil && background == .paper
-                        ) { composition.setBackground(.paper, undo: undo) }
+                            selected: usesBase && background == .paper
+                        ) { composition.setBackground(.paper, page: sourcePage.id, undo: undo) }
 
                         ColorSwatchButton(
                             title: "深炭灰",
                             color: BackgroundColor.charcoal.swiftUIColor,
-                            selected: activeBackdrop == nil && background == .charcoal
-                        ) { composition.setBackground(.charcoal, undo: undo) }
+                            selected: usesBase && background == .charcoal
+                        ) { composition.setBackground(.charcoal, page: sourcePage.id, undo: undo) }
 
                         ColorPicker("自定义颜色", selection: Binding(
                             get: { background.swiftUIColor },
                             set: { color in
                                 if let parsed = BackgroundColor(swiftUIColor: color) {
-                                    composition.setBackground(parsed, undo: undo)
+                                    composition.setBackground(parsed, page: sourcePage.id, undo: undo)
                                 }
                             }
                         ), supportsOpacity: false)
@@ -141,12 +142,9 @@ struct InspectorPane: View {
                             },
                             colors: colors
                         ) { result in
-                            editing.applyPhotoBackdrop(
-                                result.backdrop,
-                                fallbackColor: result.color,
+                            editing.applyPhotoBackground(
+                                PhotoBackground(color: result.color, backdrop: result.backdrop),
                                 from: sourcePage,
-                                replacingBackground: background,
-                                replacingBackdrop: activeBackdrop,
                                 undo: undo
                             )
                         }
@@ -165,7 +163,7 @@ struct InspectorPane: View {
                         .accessibilityLabel(editing.pickingColor ? "取消取色" : "从画布取色")
                     }
 
-                    PaperMaterialControls(composition: composition)
+                    PaperMaterialControls(composition: composition, page: sourcePage)
                 }
 
                 InspectorDivider()

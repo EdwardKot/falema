@@ -17,6 +17,7 @@ import local.collage.workspace.composition.BackgroundColor
 import local.collage.workspace.composition.CanvasMaterial
 import local.collage.workspace.composition.CollagePage
 import local.collage.workspace.composition.CompositionSnapshot
+import local.collage.workspace.composition.TemplateCanvas
 import local.collage.workspace.layout.Arrangement
 import local.collage.workspace.layout.FreePhotoFrame
 import local.collage.workspace.layout.PageTemplate
@@ -41,7 +42,12 @@ data class SavedPageTemplate(
     val id: String = UUID.randomUUID().toString(),
     val name: String,
     val definition: PageTemplateDefinition,
-)
+    /** Canvas proportion and background of an imported layout; `null` for layouts saved here. */
+    val canvas: TemplateCanvas? = null,
+) {
+    val isValid: Boolean
+        get() = definition.isValid && canvas?.isValid != false
+}
 
 /**
  * Sole owner of reusable custom canvas presets and saved page layout templates.
@@ -118,6 +124,23 @@ class PresetLibraryStore(
         return true
     }
 
+    /** Saves an imported layout as a free-layout template (same name updates, like local saves). */
+    fun saveImportedTemplate(document: LayoutExchange.Document, name: String): SavedPageTemplate? {
+        val trimmed = name.trim().take(LayoutExchange.MAX_NAME_LENGTH)
+        if (trimmed.isEmpty()) return null
+        val saved = SavedPageTemplate(
+            id = _pageTemplates.value.firstOrNull { it.name == trimmed }?.id ?: UUID.randomUUID().toString(),
+            name = trimmed,
+            definition = PageTemplateDefinition(layout = PageTemplate.Free, frames = document.frames),
+            canvas = document.canvas,
+        )
+        if (!saved.isValid) return null
+        val next = _pageTemplates.value.filterNot { it.id == saved.id } + saved
+        _pageTemplates.value = next
+        persistTemplatesAsync(next)
+        return saved
+    }
+
     fun removePageTemplate(id: String) {
         val next = _pageTemplates.value.filterNot { it.id == id }
         _pageTemplates.value = next
@@ -141,7 +164,7 @@ class PresetLibraryStore(
     private fun loadTemplatesFromDisk(): List<SavedPageTemplate> = runCatching {
         if (!templatesFile.exists()) return emptyList()
         json.decodeFromString<List<SavedPageTemplate>>(templatesFile.readText())
-            .filter { it.definition.isValid }
+            .filter { it.isValid }
     }.getOrDefault(emptyList())
 
     private fun persistTemplatesAsync(next: List<SavedPageTemplate>) {

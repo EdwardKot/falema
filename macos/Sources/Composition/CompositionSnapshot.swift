@@ -14,6 +14,16 @@ struct BackgroundColor: Codable, Equatable, Hashable, Sendable {
     }
 }
 
+/// A background taken from one page's own photos: the eyedropper colour, or 柔和底色 (its muted
+/// solid fallback plus the gradient). It belongs to that set of photos, so a new set starts on the
+/// composition's base `background` instead of inheriting the previous set's colours.
+struct PhotoBackground: Codable, Hashable, Sendable {
+    var color: BackgroundColor
+    var backdrop: CanvasBackdrop? = nil
+
+    var isValid: Bool { color.isValid && backdrop?.isValid != false }
+}
+
 struct PhotoSlot: Identifiable, Hashable, Codable, Sendable {
     let id: UUID
     var assetID: URL?
@@ -30,6 +40,8 @@ struct CollagePage: Identifiable, Hashable, Codable, Sendable {
     let id: UUID
     var slots: [PhotoSlot]
     var template: PageTemplate
+    /// Set only while this page shows a background derived from its photos.
+    var photoBackground: PhotoBackground? = nil
 
     init(id: UUID = UUID(), slots: [PhotoSlot], template: PageTemplate = .stacked) {
         self.id = id
@@ -38,6 +50,7 @@ struct CollagePage: Identifiable, Hashable, Codable, Sendable {
     }
 
     var isComplete: Bool { !slots.isEmpty && slots.allSatisfy { $0.assetID != nil } }
+    var hasPhotos: Bool { slots.contains { $0.assetID != nil } }
 
     static func empty(slotCount: Int, template: PageTemplate = .stacked) -> Self {
         Self(slots: (0..<slotCount).map { _ in PhotoSlot() }, template: template)
@@ -56,13 +69,38 @@ struct CompositionSnapshot: Equatable, Codable, Sendable {
     var preset: PublicationPreset
     var canvas: PixelSize
     var arrangement: Arrangement
+    /// Base background chosen with the swatches or colour picker; pages without a
+    /// `photoBackground` use it.
     var background: BackgroundColor
-    var backdrop: CanvasBackdrop? = nil
+    /// Projects saved before v0.0.21 kept one 柔和底色 for every page. Read only so that
+    /// `migrateLegacyBackdrop()` can hand it to the pages; never written again.
+    private(set) var legacyBackdrop: CanvasBackdrop? = nil
     var preservesHDR = true
     var material: CanvasMaterial = .plain
     var paperStrength: Double?
 
+    private enum CodingKeys: String, CodingKey {
+        case stagedPages, draft, preset, canvas, arrangement, background, preservesHDR, material, paperStrength
+        case legacyBackdrop = "backdrop"
+    }
+
     var textureStrength: Double { paperStrength ?? 1 }
+
+    func background(for page: CollagePage) -> BackgroundColor { page.photoBackground?.color ?? background }
+    func backdrop(for page: CollagePage) -> CanvasBackdrop? { page.photoBackground?.backdrop }
+
+    /// Moves a pre-v0.0.21 composition-wide backdrop onto every page that already showed it,
+    /// and returns the base background to the default paper the backdrop had replaced.
+    mutating func migrateLegacyBackdrop() {
+        guard let legacy = legacyBackdrop else { return }
+        legacyBackdrop = nil
+        let inherited = PhotoBackground(color: background, backdrop: legacy)
+        background = .paper
+        guard inherited.isValid else { return }
+        for id in ([draft] + stagedPages).filter(\.hasPhotos).map(\.id) {
+            updatePage(id) { $0.photoBackground = inherited }
+        }
+    }
 
     init(preset: PublicationPreset = .xiaohongshu) {
         self.preset = preset
@@ -92,11 +130,16 @@ struct CompositionSnapshot: Equatable, Codable, Sendable {
         id == draft.id ? draft : stagedPages.first { $0.id == id }
     }
 
+    /// A page left without photos also drops the background it derived from them.
     mutating func updatePage(_ id: UUID, _ update: (inout CollagePage) -> Void) {
+        func apply(_ page: inout CollagePage) {
+            update(&page)
+            if !page.hasPhotos { page.photoBackground = nil }
+        }
         if id == draft.id {
-            update(&draft)
+            apply(&draft)
         } else if let index = stagedPages.firstIndex(where: { $0.id == id }) {
-            update(&stagedPages[index])
+            apply(&stagedPages[index])
         }
     }
 

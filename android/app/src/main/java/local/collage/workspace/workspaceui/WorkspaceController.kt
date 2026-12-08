@@ -18,9 +18,11 @@ import kotlinx.coroutines.launch
 import local.collage.workspace.assetlibrary.AssetLibraryStore
 import local.collage.workspace.assetlibrary.PhotoAsset
 import local.collage.workspace.colorassist.ColorAssistEngine
+import local.collage.workspace.composition.BackgroundColor
 import local.collage.workspace.composition.CollagePage
 import local.collage.workspace.composition.CompositionSnapshot
 import local.collage.workspace.composition.CompositionStore
+import local.collage.workspace.composition.PhotoBackground
 import local.collage.workspace.composition.SlotAddress
 import local.collage.workspace.export.BatchBlockingIssue
 import local.collage.workspace.export.ExportDestination
@@ -31,6 +33,7 @@ import local.collage.workspace.layout.PageTemplate
 import local.collage.workspace.layout.PhotoAlignment
 import local.collage.workspace.pairingassist.RandomPairing
 import local.collage.workspace.pairingassist.SmartPairingEngine
+import local.collage.workspace.presetlibrary.LayoutExchange
 import local.collage.workspace.presetlibrary.PresetLibraryStore
 import local.collage.workspace.projectdocument.ProjectDocumentStore
 import local.collage.workspace.updater.AppUpdateManager
@@ -69,6 +72,8 @@ data class WorkspaceUiState(
     val showColorPicker: Boolean = false,
     val showSavePresetDialog: Boolean = false,
     val showSaveTemplateDialog: Boolean = false,
+    /** Pasted layout awaiting confirmation in the import preview. */
+    val layoutImport: LayoutExchange.Imported? = null,
     val showStorageAndCacheDialog: Boolean = false,
     val bannerMessage: String? = null,
 )
@@ -494,15 +499,20 @@ class WorkspaceController(
         _uiState.update { it.copy(pickingColor = false) }
     }
 
+    /** Sets the base background (swatch or picker) and clears the active page's photo background. */
+    fun setBaseBackground(color: BackgroundColor) {
+        compositionStore.setBackground(color, activePage().id)
+    }
+
     fun sampleColorAt(assetId: String, normX: Double, normY: Double) {
-        val expectedPageId = activePage().id
-        val expectedBg = compositionStore.current.background
+        val expectedPage = activePage()
         _uiState.update { it.copy(pickingColor = false) }
         colorJob?.cancel()
         colorJob = scope.launch {
             val sampled = colorAssist.samplePixel(assetId, normX, normY) ?: return@launch
-            if (activePage().id == expectedPageId && compositionStore.current.background == expectedBg) {
-                compositionStore.setBackground(sampled)
+            // Lands only if the user is still on the same, unchanged page.
+            if (activePage() == expectedPage) {
+                compositionStore.setPhotoBackground(PhotoBackground(color = sampled), expectedPage.id)
             }
         }
     }
@@ -518,17 +528,23 @@ class WorkspaceController(
         }
         if (contributions.isEmpty()) return
 
-        val expectedPageId = page.id
-        val expectedBg = snap.background
+        val current = page.photoBackground?.backdrop
         colorJob?.cancel()
         _uiState.update { it.copy(isComputingSoftBg = true) }
         colorJob = scope.launch {
             try {
-                val color = colorAssist.mutedBackground(contributions)
-                if (color != null && activePage().id == expectedPageId &&
-                    compositionStore.current.background == expectedBg
-                ) {
-                    compositionStore.setBackground(color)
+                // First tap gives the set's natural mat; tapping again while one shows swaps light/deep.
+                val natural = colorAssist.adaptiveBackdrop(contributions, flipped = false) ?: return@launch
+                val result = if (current != null && natural.backdrop == current) {
+                    colorAssist.adaptiveBackdrop(contributions, flipped = true) ?: return@launch
+                } else {
+                    natural
+                }
+                if (activePage() == page) {
+                    compositionStore.setPhotoBackground(
+                        PhotoBackground(color = result.color, backdrop = result.backdrop),
+                        page.id,
+                    )
                 }
             } finally {
                 _uiState.update { it.copy(isComputingSoftBg = false) }
@@ -598,6 +614,47 @@ class WorkspaceController(
 
     fun setShowSaveTemplateDialog(show: Boolean) {
         _uiState.update { it.copy(showSaveTemplateDialog = show) }
+    }
+
+    /** The active page as shared-layout text (LAYOUT_FORMAT.md) for the clipboard. */
+    fun currentLayoutText(): String {
+        val snapshot = compositionStore.current
+        val document = LayoutExchange.document(
+            page = activePage(snapshot),
+            snapshot = snapshot,
+            assetSizes = assetLibrary.current.assetSizes,
+            name = "我的版式",
+        )
+        return LayoutExchange.encode(document)
+    }
+
+    /** Parses pasted layout text and opens the import preview, or explains why it cannot be used. */
+    fun importLayout(text: String?) {
+        if (text.isNullOrBlank()) {
+            showBanner("剪贴板里没有文字。请先复制版式文字。")
+            return
+        }
+        try {
+            val imported = LayoutExchange.decode(text)
+            _uiState.update { it.copy(layoutImport = imported) }
+        } catch (error: LayoutExchange.ImportException) {
+            showBanner(error.message ?: "无法读取版式")
+        }
+    }
+
+    fun dismissLayoutImport() {
+        _uiState.update { it.copy(layoutImport = null) }
+    }
+
+    fun saveImportedLayout(name: String, apply: Boolean) {
+        val imported = _uiState.value.layoutImport ?: return
+        _uiState.update { it.copy(layoutImport = null) }
+        val saved = presetLibrary.saveImportedTemplate(imported.document, name) ?: return
+        if (apply && compositionStore.applyPageTemplate(saved.definition, activePage().id, saved.canvas)) {
+            showBanner("已应用版式「${saved.name}」")
+        } else {
+            showBanner("已存为版式模板「${saved.name}」")
+        }
     }
 
     fun openStorageAndCacheDialog() {

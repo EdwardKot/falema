@@ -21,6 +21,9 @@ data class BackgroundColor(
     val isDark: Boolean
         get() = relativeLuminance < 0.45
 
+    val isValid: Boolean
+        get() = listOf(red, green, blue).all { it.isFinite() && it in 0.0..1.0 }
+
     fun clamped(): BackgroundColor = BackgroundColor(
         red = red.coerceIn(0.0, 1.0),
         green = green.coerceIn(0.0, 1.0),
@@ -33,6 +36,51 @@ data class BackgroundColor(
         val WarmSand = BackgroundColor(243.0 / 255.0, 238.0 / 255.0, 230.0 / 255.0)
         val MistSlate = BackgroundColor(232.0 / 255.0, 236.0 / 255.0, 240.0 / 255.0)
     }
+}
+
+/**
+ * Texture-free soft gradient backdrop, the same data macOS stores: a linear gradient along [angle]
+ * (radians, top-left pixel space, 0 = left → right) whose [stops] are interpolated in OKLab, plus
+ * soft radial [blobs] of light. Rendered identically by preview, thumbnails and export.
+ */
+@Serializable
+data class CanvasBackdrop(
+    val stops: List<BackgroundColor>,
+    val angle: Double,
+    val blobs: List<Glow> = emptyList(),
+) {
+    /** Radial light pool; position normalized to the canvas, radius in units of its shorter side. */
+    @Serializable
+    data class Glow(
+        val x: Double,
+        val y: Double,
+        val radius: Double,
+        val color: BackgroundColor,
+        val opacity: Double,
+    ) {
+        val isValid: Boolean
+            get() = x.isFinite() && y.isFinite() && radius.isFinite() && opacity.isFinite() &&
+                x in -0.5..1.5 && y in -0.5..1.5 && radius in 0.05..2.0 && opacity in 0.0..1.0 &&
+                color.isValid
+    }
+
+    val isValid: Boolean
+        get() = stops.size in 2..6 && stops.all { it.isValid } && angle.isFinite() &&
+            blobs.size <= 8 && blobs.all { it.isValid }
+}
+
+/**
+ * A background taken from one page's own photos: the eyedropper colour, or 柔和底色 (its muted solid
+ * fallback plus the gradient). It belongs to that set of photos, so a new set starts on the
+ * composition's base [CompositionSnapshot.background] instead of inheriting the previous set's colours.
+ */
+@Serializable
+data class PhotoBackground(
+    val color: BackgroundColor,
+    val backdrop: CanvasBackdrop? = null,
+) {
+    val isValid: Boolean
+        get() = color.isValid && backdrop?.isValid != false
 }
 
 @Serializable
@@ -55,9 +103,14 @@ data class CollagePage(
     val id: String = UUID.randomUUID().toString(),
     val slots: List<PhotoSlot>,
     val template: PageTemplate = PageTemplate.Stacked,
+    /** Set only while this page shows a background derived from its photos. */
+    val photoBackground: PhotoBackground? = null,
 ) {
     val isComplete: Boolean
         get() = slots.isNotEmpty() && slots.all { it.assetId != null }
+
+    val hasPhotos: Boolean
+        get() = slots.any { it.assetId != null }
 
     fun placements(
         canvas: PixelSize,
@@ -138,6 +191,7 @@ data class CompositionSnapshot(
     val preset: PublicationPreset = PublicationPreset.Xiaohongshu,
     val canvas: PixelSize = PublicationPreset.Xiaohongshu.defaultCanvas,
     val arrangement: Arrangement = PublicationPreset.Xiaohongshu.defaultArrangement,
+    /** Base background from the swatches or colour picker; pages without a photo background use it. */
     val background: BackgroundColor = BackgroundColor.Paper,
     val preserveHdr: Boolean = true,
     val material: CanvasMaterial = CanvasMaterial.Plain,
@@ -145,6 +199,10 @@ data class CompositionSnapshot(
 ) {
     val textureStrength: Double
         get() = (paperStrength ?: 1.0).coerceIn(0.0, 1.0)
+
+    fun backgroundFor(page: CollagePage): BackgroundColor = page.photoBackground?.color ?: background
+
+    fun backdropFor(page: CollagePage): CanvasBackdrop? = page.photoBackground?.backdrop
 
     val referencedAssets: Set<String>
         get() = (listOf(draft) + stagedPages)
@@ -160,19 +218,25 @@ data class CompositionSnapshot(
     fun assetAt(address: SlotAddress): String? =
         page(address.pageId)?.slots?.firstOrNull { it.id == address.slotId }?.assetId
 
-    fun withUpdatedPage(pageId: String, transform: (CollagePage) -> CollagePage): CompositionSnapshot =
-        if (pageId == draft.id) {
-            copy(draft = transform(draft))
+    /** A page left without photos also drops the background it derived from them. */
+    fun withUpdatedPage(pageId: String, transform: (CollagePage) -> CollagePage): CompositionSnapshot {
+        val apply = { page: CollagePage ->
+            val next = transform(page)
+            if (next.hasPhotos || next.photoBackground == null) next else next.copy(photoBackground = null)
+        }
+        return if (pageId == draft.id) {
+            copy(draft = apply(draft))
         } else {
             val index = stagedPages.indexOfFirst { it.id == pageId }
             if (index < 0) {
                 this
             } else {
                 val updated = stagedPages.toMutableList()
-                updated[index] = transform(updated[index])
+                updated[index] = apply(updated[index])
                 copy(stagedPages = updated)
             }
         }
+    }
 
     fun withAsset(assetId: String?, at: SlotAddress): CompositionSnapshot =
         withUpdatedPage(at.pageId) { page ->

@@ -44,7 +44,6 @@ final class Composition {
             $0.canvas = preset.canvas.clamped
             $0.arrangement = preset.arrangement
             $0.background = preset.background
-            $0.backdrop = preset.backdrop?.isValid == true ? preset.backdrop : nil
             $0.material = preset.material ?? .plain
             $0.paperStrength = preset.paperStrength
         }
@@ -78,18 +77,20 @@ final class Composition {
         restore(next, name: Adjustment.paper.title, undo: adjustment == nil ? undo : nil)
     }
 
-    func setBackground(_ color: BackgroundColor, undo: UndoManager?) {
+    /// Sets the base background and drops `page`'s photo-derived one, so the choice shows at once.
+    func setBackground(_ color: BackgroundColor, page: UUID, undo: UndoManager?) {
+        guard color.isValid else { return }
         edit("背景色", undo: undo) {
             $0.background = color
-            $0.backdrop = nil
+            $0.updatePage(page) { $0.photoBackground = nil }
         }
     }
 
-    func setBackdrop(_ backdrop: CanvasBackdrop, fallbackColor: BackgroundColor, undo: UndoManager?) {
-        guard backdrop.isValid, fallbackColor.isValid else { return }
-        edit("柔和底色", undo: undo) {
-            $0.background = fallbackColor
-            $0.backdrop = backdrop
+    /// Gives one page a background derived from its own photos (eyedropper or 柔和底色).
+    func setPhotoBackground(_ background: PhotoBackground, page: UUID, undo: UndoManager?) {
+        guard background.isValid, snapshot.page(page)?.hasPhotos == true else { return }
+        edit(background.backdrop == nil ? "取色背景" : "柔和底色", undo: undo) {
+            $0.updatePage(page) { $0.photoBackground = background }
         }
     }
 
@@ -185,9 +186,11 @@ final class Composition {
         }
     }
 
+    /// A new set of photos starts on the base background, never on the previous set's colours.
     func applyPair(_ photos: [UUID: URL], to page: UUID, action: String, undo: UndoManager?) {
         edit(action, undo: undo) {
             $0.updatePage(page) { target in
+                target.photoBackground = nil
                 for index in target.slots.indices {
                     if let asset = photos[target.slots[index].id] { target.slots[index].assetID = asset }
                 }

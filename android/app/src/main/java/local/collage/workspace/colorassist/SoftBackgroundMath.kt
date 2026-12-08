@@ -1,6 +1,7 @@
 package local.collage.workspace.colorassist
 
 import local.collage.workspace.composition.BackgroundColor
+import local.collage.workspace.composition.CanvasBackdrop
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -9,14 +10,15 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
- * Pure Kotlin area-weighted 24-bin circular hue histogram background synthesizer,
- * faithfully ported from macOS v0.0.10 ColorAssist.swift.
- * Keeps dominant hue vibrant and editorial instead of averaging complementary colors to muddy gray.
+ * Per-photo colour profile (hue histogram for smart pairing, lightness histogram and grade cast for
+ * the backdrop) and the tone-on-tone gallery mat, ported from macOS `ColorAssist.swift`.
  */
 object SoftBackgroundMath {
     const val BIN_COUNT: Int = 24
+    const val LIGHTNESS_BINS: Int = 32
 
     data class HueBin(
         val weight: Double = 0.0,
@@ -33,6 +35,13 @@ object SoftBackgroundMath {
         val meanValue: Double,
         val dominantHue: Double?, // [0, 1) if chromatic
         val dominantSaturation: Double,
+        /** OKLab lightness histogram ([LIGHTNESS_BINS] buckets over 0..1), normalized to sum 1. */
+        val lightness: List<Double>,
+        /** The grade's colour cast: mean OKLab a/b of mid-tones, vivid accents down-weighted. */
+        val castA: Double,
+        val castB: Double,
+        /** How much of the photo counted toward the cast (0..1). */
+        val castWeight: Double,
     )
 
     data class WeightedProfile(
@@ -40,94 +49,118 @@ object SoftBackgroundMath {
         val area: Double,
     )
 
-    fun softBackground(items: List<WeightedProfile>): BackgroundColor? {
+    data class BackdropResult(
+        /** Muted solid stand-in (the gradient's middle stop). */
+        val color: BackgroundColor,
+        val backdrop: CanvasBackdrop,
+    )
+
+    /**
+     * Tone-on-tone gallery mat (pure local, deterministic, texture-free).
+     *
+     * A good mat recedes: it shares the photographs' grade instead of repeating their loudest
+     * accent, and it sits outside their tonal range instead of in the muddy middle.
+     * 1. Hue and strength come from the grade's colour cast (mid-tones, accents down-weighted), so
+     *    teal-graded streets get slate, golden hour gets warm paper, black-and-white gets neutral.
+     * 2. Light mat sits just above the photos' highlights; dark mat sits just above their shadows.
+     *    Low-key sets default dark; [flipped] swaps.
+     * 3. One hue only, very low chroma, a gentle light fall-off and one soft glow.
+     */
+    fun adaptiveBackdrop(items: List<WeightedProfile>, flipped: Boolean = false): BackdropResult? {
         if (items.isEmpty()) return null
         val totalArea = items.sumOf { if (it.area > 0.0 && it.area.isFinite()) it.area else 0.0 }
-
-        val wArr = DoubleArray(BIN_COUNT)
-        val sinArr = DoubleArray(BIN_COUNT)
-        val cosArr = DoubleArray(BIN_COUNT)
-        val satArr = DoubleArray(BIN_COUNT)
-        var avgValue = 0.0
-        var avgChromaticDensity = 0.0
-
+        val histogram = DoubleArray(LIGHTNESS_BINS)
+        var sumA = 0.0
+        var sumB = 0.0
+        var castWeight = 0.0
         for (item in items) {
-            val weight = if (totalArea > 0.0) {
-                if (item.area > 0.0 && item.area.isFinite()) item.area / totalArea else 0.0
-            } else {
-                1.0 / items.size.toDouble()
+            val area = if (item.area > 0.0 && item.area.isFinite()) item.area else 0.0
+            val weight = if (totalArea > 0.0) area / totalArea else 1.0 / items.size
+            item.profile.lightness.forEachIndexed { index, share ->
+                if (index < LIGHTNESS_BINS) histogram[index] += share * weight
             }
-            val denom = max(1.0, item.profile.pixelCount)
-            avgValue += weight * item.profile.meanValue
-            avgChromaticDensity += weight * (item.profile.chromaticWeight / denom)
-            val scale = weight / denom
-            for (i in 0 until BIN_COUNT) {
-                val src = item.profile.bins[i]
-                wArr[i] += src.weight * scale
-                sinArr[i] += src.sinSum * scale
-                cosArr[i] += src.cosSum * scale
-                satArr[i] += src.satSum * scale
+            val castShare = weight * item.profile.castWeight
+            sumA += item.profile.castA * castShare
+            sumB += item.profile.castB * castShare
+            castWeight += castShare
+        }
+        val castA = if (castWeight > 0.0) sumA / castWeight else 0.0
+        val castB = if (castWeight > 0.0) sumB / castWeight else 0.0
+
+        val shadows = percentile(0.10, histogram)
+        val median = percentile(0.50, histogram)
+        val highlights = percentile(0.92, histogram)
+        val dark = (median < 0.32) != flipped
+
+        val castChroma = sqrt(castA * castA + castB * castB)
+        val castHue = OkLab(0.5, castA, castB).hueDegrees
+        val neutral = castChroma < 0.004
+        // Pale tints of orange-red read as pink and of cyan as mint; real mats are warm paper or
+        // blue-grey, so the light variant leans toward the nearer of those two hues.
+        val hue = if (dark) castHue else paperHue(castHue)
+
+        val lit: OkLab
+        val base: OkLab
+        val deep: OkLab
+        val glow: OkLab
+        val glowOpacity: Double
+        if (dark) {
+            val l = (shadows + 0.11).coerceIn(0.16, 0.25)
+            val chroma = if (neutral) 0.0 else (0.45 * castChroma + 0.003).coerceIn(0.005, 0.020)
+            lit = OkLab.lch(l + 0.03, chroma * 0.95, hue)
+            base = OkLab.lch(l, chroma, hue)
+            deep = OkLab.lch(max(0.09, l - 0.05), chroma * 1.1, hue)
+            glow = OkLab.lch(l + 0.07, chroma * 0.9, hue)
+            glowOpacity = 0.22
+        } else {
+            val l = (highlights + 0.02).coerceIn(0.935, 0.965)
+            val chroma = if (neutral) 0.0 else (0.55 * castChroma + 0.004).coerceIn(0.006, 0.024)
+            lit = OkLab.lch(min(0.985, l + 0.018), chroma * 0.7, hue)
+            base = OkLab.lch(l, chroma, hue)
+            deep = OkLab.lch(l - 0.035, chroma * 1.15, hue)
+            glow = OkLab.lch(0.99, chroma * 0.3, hue)
+            glowOpacity = 0.4
+        }
+
+        val backdrop = CanvasBackdrop(
+            stops = listOf(lit.srgb, base.srgb, deep.srgb),
+            angle = 62.0 * PI / 180.0,
+            blobs = listOf(
+                CanvasBackdrop.Glow(x = 0.2, y = 0.04, radius = 1.0, color = glow.srgb, opacity = glowOpacity),
+            ),
+        )
+        return BackdropResult(color = base.srgb, backdrop = backdrop)
+    }
+
+    /** Pulls a light mat's hue 65 % toward warm paper (78°) or blue-grey (240°) when within 80°. */
+    fun paperHue(hue: Double): Double {
+        var best = hue
+        var bestDistance = Double.POSITIVE_INFINITY
+        for (anchor in doubleArrayOf(78.0, 240.0)) {
+            var delta = (anchor - hue) % 360.0
+            if (delta > 180.0) delta -= 360.0
+            if (delta < -180.0) delta += 360.0
+            if (abs(delta) > 80.0 || abs(delta) >= bestDistance) continue
+            bestDistance = abs(delta)
+            best = hue + 0.65 * delta
+        }
+        return (best + 360.0) % 360.0
+    }
+
+    /** Lightness at which the cumulative histogram reaches [fraction] (bucket-interpolated). */
+    fun percentile(fraction: Double, histogram: DoubleArray): Double {
+        val total = histogram.sum()
+        if (total <= 0.0) return 0.5
+        val target = fraction * total
+        var running = 0.0
+        for ((index, share) in histogram.withIndex()) {
+            if (running + share >= target && share > 0.0) {
+                val within = (target - running) / share
+                return (index + within) / histogram.size
             }
+            running += share
         }
-
-        // Smooth circular hue histogram [0.20, 0.60, 0.20] to find strongest coherent hue family
-        var peakIndex = 0
-        var peakScore = -1.0
-        for (i in 0 until BIN_COUNT) {
-            val prev = wArr[(i + BIN_COUNT - 1) % BIN_COUNT]
-            val curr = wArr[i]
-            val next = wArr[(i + 1) % BIN_COUNT]
-            val score = 0.20 * prev + 0.60 * curr + 0.20 * next
-            if (score > peakScore) {
-                peakScore = score
-                peakIndex = i
-            }
-        }
-
-        var clusterWeight = 0.0
-        var sinSum = 0.0
-        var cosSum = 0.0
-        var satSum = 0.0
-        for (offset in -1..1) {
-            val idx = (peakIndex + offset + BIN_COUNT) % BIN_COUNT
-            clusterWeight += wArr[idx]
-            sinSum += sinArr[idx]
-            cosSum += cosArr[idx]
-            satSum += satArr[idx]
-        }
-
-        val daylight = smoothstep(0.22, 0.38, avgValue)
-
-        // Monochrome / near-achromatic photos -> neutral warm gallery paper or deep charcoal
-        val dominantSat = if (clusterWeight > 0.0) satSum / clusterWeight else 0.0
-        if (avgChromaticDensity < 0.012 || clusterWeight <= 0.0 || dominantSat < 0.08) {
-            val r = 0.145 + (0.937 - 0.145) * daylight
-            val g = 0.145 + (0.925 - 0.145) * daylight
-            val b = 0.153 + (0.910 - 0.153) * daylight
-            return BackgroundColor(r, g, b)
-        }
-
-        var hue = atan2(sinSum, cosSum) / (2.0 * PI)
-        if (hue < 0.0) hue += 1.0
-
-        val lightVal = (0.82 + 0.09 * avgValue).coerceIn(0.83, 0.91)
-        val lightSat = (0.14 + 0.14 * dominantSat).coerceIn(0.15, 0.26)
-        val darkVal = (0.20 + 0.30 * avgValue).coerceIn(0.20, 0.30)
-        val darkSat = (0.25 + 0.18 * dominantSat).coerceIn(0.26, 0.40)
-
-        val targetVal = darkVal + (lightVal - darkVal) * daylight
-        var targetSat = darkSat + (lightSat - darkSat) * daylight
-
-        // Soften perceptually intense HSV greens slightly
-        val hueDeg = hue * 360.0
-        if (hueDeg > 80.0 && hueDeg < 165.0) {
-            val distance = abs(hueDeg - 122.5) / 42.5
-            val greenFactor = 0.80 + 0.20 * distance.coerceIn(0.0, 1.0)
-            targetSat *= greenFactor
-        }
-
-        val (r, g, b) = hsbToSrgb(hue, targetSat, targetVal)
-        return BackgroundColor(r, g, b)
+        return 1.0
     }
 
     fun analyzeArgbPixels(pixels: IntArray): PhotoProfile? {
@@ -140,6 +173,8 @@ object SoftBackgroundMath {
         var pixelCount = 0.0
         var chromaticWeight = 0.0
         var valueSum = 0.0
+        val lightness = DoubleArray(LIGHTNESS_BINS)
+        val cast = CastAccumulator()
 
         for (argb in pixels) {
             val alpha = ((argb ushr 24) and 0xFF) / 255.0
@@ -149,6 +184,9 @@ object SoftBackgroundMath {
             val b = (argb and 0xFF) / 255.0
 
             pixelCount += alpha
+            val lab = OkLab.fromSrgb(r, g, b)
+            lightness[(lab.l * LIGHTNESS_BINS).toInt().coerceIn(0, LIGHTNESS_BINS - 1)] += alpha
+            cast.add(lab, alpha)
             val (h, s, v) = srgbToHsb(r, g, b)
             valueSum += v * alpha
 
@@ -202,7 +240,34 @@ object SoftBackgroundMath {
             meanValue = valueSum / pixelCount,
             dominantHue = domHue,
             dominantSaturation = domSat,
+            lightness = lightness.map { it / pixelCount },
+            castA = cast.a,
+            castB = cast.b,
+            castWeight = cast.weight / pixelCount,
         )
+    }
+
+    /**
+     * Mean OKLab a/b of the mid-tones: deep shadows and clipped highlights carry no reliable
+     * colour, and saturated accents fall off as 1 / (1 + (C / 0.05)²).
+     */
+    private class CastAccumulator {
+        private var sumA = 0.0
+        private var sumB = 0.0
+        var weight = 0.0
+            private set
+
+        fun add(lab: OkLab, alpha: Double) {
+            val midtone = smoothstep(0.12, 0.30, lab.l) * (1.0 - smoothstep(0.92, 0.99, lab.l))
+            val calm = 1.0 / (1.0 + (lab.chroma / 0.05).pow(2))
+            val w = alpha * midtone * calm
+            sumA += lab.a * w
+            sumB += lab.b * w
+            weight += w
+        }
+
+        val a: Double get() = if (weight > 0.0) sumA / weight else 0.0
+        val b: Double get() = if (weight > 0.0) sumB / weight else 0.0
     }
 
     fun syntheticProfile(red: Double, green: Double, blue: Double): PhotoProfile {

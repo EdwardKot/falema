@@ -40,8 +40,8 @@ enum PageRasterizer {
                 bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.noneSkipLast.rawValue
               ) else { throw RasterizationError.canvas }
         let bounds = CGRect(x: 0, y: 0, width: canvas.width, height: canvas.height)
-        let background = safeState.background
-        let backdropImage = safeState.backdrop.flatMap {
+        let background = safeState.background(for: page)
+        let backdropImage = safeState.backdrop(for: page).flatMap {
             BackdropRenderer.image(for: $0, canvasSize: canvas, maxPixels: BackdropRenderer.exportMaxPixels)
         }
         context.interpolationQuality = .high
@@ -79,19 +79,20 @@ enum PageRasterizer {
         }
 
         guard let sdr = context.makeImage() else { throw RasterizationError.canvas }
-        let hdr = hdrCanvas(state: safeState, backdropImage: backdropImage, layers: layers)
+        let hdr = hdrCanvas(state: safeState, background: background, backdropImage: backdropImage, layers: layers)
         layers.removeAll(keepingCapacity: false)
         return Renditions(sdr: sdr, hdr: hdr)
     }
 
-    private static func hdrCanvas(state: CompositionSnapshot, backdropImage: CGImage?, layers: [Layer]) -> CIImage? {
+    private static func hdrCanvas(
+        state: CompositionSnapshot, background: BackgroundColor, backdropImage: CGImage?, layers: [Layer]
+    ) -> CIImage? {
         guard let headroom = layers.compactMap({ $0.images.hdr?.contentHeadroom }).max() else { return nil }
         let bounds = CGRect(x: 0, y: 0, width: state.canvas.width, height: state.canvas.height)
         var composite: CIImage
         if let backdropImage {
             composite = fit(CIImage(cgImage: backdropImage), into: bounds)
         } else {
-            let background = state.background
             let color = CIColor(cgColor: CGColor(srgbRed: background.red, green: background.green, blue: background.blue, alpha: 1))
             composite = CIImage(color: color).cropped(to: bounds)
         }

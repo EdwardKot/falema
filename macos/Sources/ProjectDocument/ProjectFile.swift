@@ -25,7 +25,7 @@ struct ProjectFile: Codable, Sendable {
                 .allSatisfy({ (0...PageLayout.maxSpacing).contains($0) }),
               [snapshot.background.red, snapshot.background.green, snapshot.background.blue]
                 .allSatisfy({ (0...1).contains($0) }),
-              snapshot.backdrop?.isValid != false,
+              pages.allSatisfy({ $0.photoBackground?.isValid != false }),
               (0...1).contains(snapshot.textureStrength),
               ids.allSatisfy(\.isFileURL),
               Set(sources.grants.map(\.path)).count == sources.grants.count,

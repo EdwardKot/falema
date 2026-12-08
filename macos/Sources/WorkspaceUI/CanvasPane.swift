@@ -45,10 +45,9 @@ struct CanvasPane: View {
             let placements = page.placements(in: snapshot, assets: assets)
             let isDragging = dragSession.activePhoto != nil
             let motion = (isDragging && activeResize == nil) ? dragSession.active.flatMap { movement($0, placements: placements, scale: scale) } : nil
+            let pageBackground = snapshot.background(for: page)
             let isLightCanvas = WorkspaceTokens.isLightSurface(
-                red: snapshot.background.red,
-                green: snapshot.background.green,
-                blue: snapshot.background.blue
+                red: pageBackground.red, green: pageBackground.green, blue: pageBackground.blue
             )
             let resizableSelection: (slot: UUID, imageRect: CGRect)? = {
                 guard page.template == .free, !pickingColor, motion == nil, selectedSlots.count == 1,
@@ -63,8 +62,8 @@ struct CanvasPane: View {
 
             ZStack(alignment: .topLeading) {
                 CanvasBackgroundView(
-                    color: snapshot.background,
-                    backdrop: snapshot.backdrop,
+                    color: pageBackground,
+                    backdrop: snapshot.backdrop(for: page),
                     canvasSize: canvas,
                     material: snapshot.material,
                     strength: snapshot.textureStrength,

@@ -4,11 +4,13 @@ import android.graphics.Bitmap
 import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.RuntimeShader
 import android.graphics.Shader
 import local.collage.workspace.composition.BackgroundColor
+import local.collage.workspace.composition.CanvasBackdrop
 import local.collage.workspace.composition.CanvasMaterial
 import kotlin.math.PI
 import kotlin.math.abs
@@ -66,7 +68,9 @@ object CanvasPaper {
     }
 
     /**
-     * Draws solid background color + seamless tiled paper grain on an Android Canvas (used by export).
+     * Draws the solid background (or the soft [backdrop] gradient) + seamless tiled paper grain on an
+     * Android Canvas. Used by export, and by the preview whenever a backdrop is shown.
+     * [textureScale] maps output pixels to drawn pixels so grain density matches export.
      */
     fun drawBackground(
         canvas: Canvas,
@@ -74,19 +78,26 @@ object CanvasPaper {
         background: BackgroundColor,
         material: CanvasMaterial,
         strength: Double,
+        backdrop: CanvasBackdrop? = null,
+        textureScale: Float = 1f,
     ) {
         val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = background.toAndroidColorInt()
             style = Paint.Style.FILL
         }
         canvas.drawRect(bounds, bgPaint)
+        if (backdrop != null) BackdropPainter.draw(canvas, bounds, backdrop)
 
         val alpha = strength.coerceIn(0.0, 1.0)
         val tile = textureBitmap(material)
         if (tile == null || alpha <= 0.001) return
 
         val texturePaint = Paint(Paint.FILTER_BITMAP_FLAG).apply {
-            shader = BitmapShader(tile, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
+            shader = BitmapShader(tile, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT).apply {
+                if (textureScale != 1f) {
+                    setLocalMatrix(Matrix().apply { setScale(textureScale, textureScale) })
+                }
+            }
             this.alpha = (alpha * 255.0).roundToInt().coerceIn(0, 255)
         }
         canvas.drawRect(bounds, texturePaint)

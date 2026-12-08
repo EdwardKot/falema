@@ -1,5 +1,7 @@
 package local.collage.workspace.workspaceui
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -48,6 +50,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -109,6 +112,7 @@ fun WorkspaceScreen(
     val cacheUsage by controller.cacheManager.usage.collectAsStateWithLifecycle()
     val updateState by controller.appUpdateManager.state.collectAsStateWithLifecycle()
     val uiState by controller.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
 
     val windowSizeClass = currentWindowAdaptiveInfoV2().windowSizeClass
     val isExpanded = windowSizeClass.isWidthAtLeastBreakpoint(WindowSizeClass.WIDTH_DP_EXPANDED_LOWER_BOUND)
@@ -334,8 +338,18 @@ fun WorkspaceScreen(
                             uiState.primarySlotId?.let { controller.compositionStore.removeSlot(it, activePage.id) }
                         },
                         onOpenSaveTemplate = { controller.setShowSaveTemplateDialog(true) },
+                        onCopyLayout = {
+                            context.getSystemService(ClipboardManager::class.java)
+                                ?.setPrimaryClip(ClipData.newPlainText("版式", controller.currentLayoutText()))
+                            controller.showBanner("已复制当前版式，可粘贴给他人或 AI 工具")
+                        },
+                        onImportLayout = {
+                            val clip = context.getSystemService(ClipboardManager::class.java)?.primaryClip
+                            val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()
+                            controller.importLayout(text)
+                        },
                         onApplySavedTemplate = { saved ->
-                            if (!controller.compositionStore.applyPageTemplate(saved.definition, activePage.id)) {
+                            if (!controller.compositionStore.applyPageTemplate(saved.definition, activePage.id, saved.canvas)) {
                                 controller.showBanner("当前照片数量超过该模板槽位数")
                             }
                         },
@@ -350,7 +364,7 @@ fun WorkspaceScreen(
                         onBeginAdjustment = controller.compositionStore::beginAdjustment,
                         onSetSpacing = controller.compositionStore::setSpacing,
                         onEndAdjustment = controller.compositionStore::endAdjustment,
-                        onSetBackground = controller.compositionStore::setBackground,
+                        onSetBackground = controller::setBaseBackground,
                         onOpenColorPicker = { controller.setShowColorPicker(true) },
                         onGenerateSoftBackground = controller::generateSoftBackground,
                         onToggleEyedropper = controller::toggleEyedropper,
@@ -667,9 +681,9 @@ fun WorkspaceScreen(
 
     if (uiState.showColorPicker) {
         CustomColorPickerDialog(
-            initial = snapshot.background,
+            initial = snapshot.backgroundFor(activePage),
             onApply = { color ->
-                controller.compositionStore.setBackground(color)
+                controller.setBaseBackground(color)
                 controller.setShowColorPicker(false)
             },
             onDismiss = { controller.setShowColorPicker(false) },
@@ -686,6 +700,15 @@ fun WorkspaceScreen(
                 controller.showBanner("已保存预设「$name」")
             },
             onDismiss = { controller.setShowSavePresetDialog(false) },
+        )
+    }
+
+    uiState.layoutImport?.let { imported ->
+        LayoutImportDialog(
+            imported = imported,
+            placedPhotos = activePage.slots.count { it.assetId != null },
+            onSave = controller::saveImportedLayout,
+            onDismiss = controller::dismissLayoutImport,
         )
     }
 
