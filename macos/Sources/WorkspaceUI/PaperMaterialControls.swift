@@ -51,6 +51,8 @@ struct PaperMaterialControls: View {
                             HStack(spacing: WorkspaceTokens.gap) {
                                 CanvasBackgroundView(
                                     color: background,
+                                    backdrop: composition.snapshot.backdrop,
+                                    canvasSize: PixelSize(width: 128, height: 128),
                                     material: material,
                                     strength: material == .plain ? 0 : max(0.65, strengthValue)
                                 )
@@ -84,13 +86,15 @@ struct PaperMaterialControls: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .frame(width: 40, alignment: .leading)
-                        Slider(value: strength, in: 0...1, step: 0.01) {
-                            Text("纹理强度")
-                        } onEditingChanged: { active in
+                        StudioSlider(
+                            value: strength,
+                            bounds: 0...1,
+                            step: 0.01,
+                            label: "纹理强度",
+                            valueText: strength.wrappedValue.formatted(.percent.precision(.fractionLength(0)))
+                        ) { active in
                             composition.adjust(.paper, editing: active, undo: undo)
                         }
-                        .labelsHidden()
-                        .controlSize(.small)
                         .frame(maxWidth: .infinity)
                         Text(strength.wrappedValue.formatted(.percent.precision(.fractionLength(0))))
                             .font(.caption)

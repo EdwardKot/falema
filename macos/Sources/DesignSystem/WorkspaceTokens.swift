@@ -33,6 +33,24 @@ private struct PaperElevationModifier: ViewModifier {
     func body(content: Content) -> some View {
         let isDark = colorScheme == .dark
         content
+            // Cast shadows from a solid opaque backing rectangle so CoreAnimation uses
+            // a fast rectangular shadowPath instead of offscreen-rasterizing the live photo tree.
+            .background {
+                Rectangle()
+                    .fill(Color(nsColor: .windowBackgroundColor))
+                    .shadow(
+                        color: Color.black.opacity(isDark ? 0.34 : 0.08),
+                        radius: 2,
+                        x: 0,
+                        y: 1
+                    )
+                    .shadow(
+                        color: Color.black.opacity(isDark ? 0.32 : 0.11),
+                        radius: isDark ? 24 : 18,
+                        x: 0,
+                        y: isDark ? 10 : 8
+                    )
+            }
             .overlay {
                 Rectangle()
                     .strokeBorder(
@@ -41,18 +59,6 @@ private struct PaperElevationModifier: ViewModifier {
                     )
                     .allowsHitTesting(false)
             }
-            .shadow(
-                color: Color.black.opacity(isDark ? 0.34 : 0.08),
-                radius: 2,
-                x: 0,
-                y: 1
-            )
-            .shadow(
-                color: Color.black.opacity(isDark ? 0.32 : 0.11),
-                radius: isDark ? 24 : 18,
-                x: 0,
-                y: isDark ? 10 : 8
-            )
     }
 }
 
@@ -62,22 +68,27 @@ private struct MiniPaperElevationModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         let isDark = colorScheme == .dark
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         content
-            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .clipShape(shape)
+            .background {
+                shape
+                    .fill(Color(nsColor: .windowBackgroundColor))
+                    .shadow(
+                        color: Color.black.opacity(isDark ? 0.32 : 0.10),
+                        radius: 3,
+                        x: 0,
+                        y: 1
+                    )
+            }
             .overlay {
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                shape
                     .strokeBorder(
                         isDark ? Color.white.opacity(0.14) : Color.black.opacity(0.11),
                         lineWidth: 0.5
                     )
                     .allowsHitTesting(false)
             }
-            .shadow(
-                color: Color.black.opacity(isDark ? 0.32 : 0.10),
-                radius: 3,
-                x: 0,
-                y: 1
-            )
     }
 }
 

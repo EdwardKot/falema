@@ -117,7 +117,7 @@ object CanvasPaper {
         }
         shader.setFloatUniform("uMode", mode)
         shader.setFloatUniform("uStrength", strength.coerceIn(0f, 1f))
-        shader.setFloatUniform("uCanvasScale", canvasScale.coerceIn(0.12f, 4f))
+        shader.setFloatUniform("uCanvasScale", canvasScale.coerceIn(0.05f, 4f))
         return shader
     }
 

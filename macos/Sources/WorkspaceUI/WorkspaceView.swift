@@ -52,17 +52,13 @@ struct WorkspaceView: View {
             PhotoDragPreview(session: editing.dragSession, library: library, images: images)
         }
         .disabled(project?.busy == true)
+        .projectSessionHost(project, composition: composition, library: library, editing: editing)
         .toolbar {
             ToolbarItem(placement: .navigation) {
                 Button(showsLibrary ? "收起素材栏" : "展开素材栏", systemImage: "sidebar.left") {
                     showsLibrary.toggle()
                 }
                 .accessibilityIdentifier("toggleLibrary")
-            }
-            if let project {
-                ToolbarItem(placement: .automatic) {
-                    ProjectControls(project: project, composition: composition, library: library, editing: editing)
-                }
             }
             ToolbarSpacer(.flexible)
             ToolbarItem(placement: .primaryAction) {

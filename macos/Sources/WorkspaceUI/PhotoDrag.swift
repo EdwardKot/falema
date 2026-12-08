@@ -21,6 +21,7 @@ final class PhotoDragSession {
         let startPoint: CGPoint
     }
 
+    private(set) var activePhoto: PhotoDrag?
     private(set) var active: Sample?
     private(set) var released: Sample?
     @ObservationIgnored private var didAcceptRelease = false
@@ -29,6 +30,7 @@ final class PhotoDragSession {
         let id = UUID()
         released = nil
         didAcceptRelease = false
+        activePhoto = photo
         active = Sample(id: id, photo: photo, point: point, startPoint: start ?? point)
         return id
     }
@@ -40,6 +42,7 @@ final class PhotoDragSession {
 
     func end(_ id: UUID, at point: CGPoint) {
         guard let active, active.id == id else { return }
+        self.activePhoto = nil
         self.active = nil
         released = Sample(id: id, photo: active.photo, point: point, startPoint: active.startPoint)
     }
@@ -51,10 +54,14 @@ final class PhotoDragSession {
     }
 
     func cancel(_ id: UUID) {
-        if active?.id == id { active = nil }
+        if active?.id == id {
+            activePhoto = nil
+            active = nil
+        }
     }
 
     func clear() {
+        activePhoto = nil
         active = nil
         released = nil
     }

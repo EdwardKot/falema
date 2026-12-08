@@ -30,20 +30,30 @@ enum PageRasterizer {
     static func render(
         _ page: CollagePage, state: CompositionSnapshot, assets: [URL: PhotoAsset]
     ) throws -> Renditions {
-        let canvas = state.canvas
+        var safeState = state
+        safeState.canvas = state.canvas.clamped
+        let canvas = safeState.canvas
         guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
               let context = CGContext(
                 data: nil, width: canvas.width, height: canvas.height, bitsPerComponent: 8,
                 bytesPerRow: 0, space: colorSpace,
                 bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.noneSkipLast.rawValue
               ) else { throw RasterizationError.canvas }
-        let background = state.background
-        context.setFillColor(red: background.red, green: background.green, blue: background.blue, alpha: 1)
-        context.fill(CGRect(x: 0, y: 0, width: canvas.width, height: canvas.height))
+        let bounds = CGRect(x: 0, y: 0, width: canvas.width, height: canvas.height)
+        let background = safeState.background
+        let backdropImage = safeState.backdrop.flatMap {
+            BackdropRenderer.image(for: $0, canvasSize: canvas, maxPixels: BackdropRenderer.exportMaxPixels)
+        }
         context.interpolationQuality = .high
-        if state.textureStrength > 0, let grain = CanvasPaper.texture(for: state.material) {
+        if let backdropImage {
+            context.draw(backdropImage, in: bounds)
+        } else {
+            context.setFillColor(red: background.red, green: background.green, blue: background.blue, alpha: 1)
+            context.fill(bounds)
+        }
+        if safeState.textureStrength > 0, let grain = CanvasPaper.texture(for: safeState.material) {
             context.saveGState()
-            context.setAlpha(state.textureStrength)
+            context.setAlpha(safeState.textureStrength)
             let tile = CGRect(x: 0, y: 0, width: CanvasPaper.tileSize, height: CanvasPaper.tileSize)
             context.draw(grain, in: tile, byTiling: true)
             context.restoreGState()
@@ -52,32 +62,39 @@ enum PageRasterizer {
         guard page.slots.compactMap(\.assetID).allSatisfy({ assets[$0] != nil }) else {
             throw RasterizationError.missingSource
         }
-        let placements = page.placements(in: state, assets: assets)
+        let placements = page.placements(in: safeState, assets: assets)
         var layers: [Layer] = []
         for (slot, placement) in zip(page.slots, placements) {
             try Task.checkCancellation()
             guard let id = slot.assetID, let asset = assets[id], let rect = placement.image else { continue }
             let pixels = Int(max(rect.width, rect.height).rounded(.up))
-            guard let images = ImageDecoder.decodeForExport(asset, maxPixels: pixels, preservesHDR: state.preservesHDR) else {
+            guard let images = ImageDecoder.decodeForExport(asset, maxPixels: pixels, preservesHDR: safeState.preservesHDR) else {
                 throw RasterizationError.unreadable(asset.name)
             }
             let destination = CGRect(
                 x: rect.minX, y: Double(canvas.height) - rect.maxY, width: rect.width, height: rect.height
             )
             context.draw(images.sdr, in: destination)
-            if state.preservesHDR { layers.append(Layer(images: images, rect: destination)) }
+            if safeState.preservesHDR { layers.append(Layer(images: images, rect: destination)) }
         }
 
         guard let sdr = context.makeImage() else { throw RasterizationError.canvas }
-        return Renditions(sdr: sdr, hdr: hdrCanvas(state: state, layers: layers))
+        let hdr = hdrCanvas(state: safeState, backdropImage: backdropImage, layers: layers)
+        layers.removeAll(keepingCapacity: false)
+        return Renditions(sdr: sdr, hdr: hdr)
     }
 
-    private static func hdrCanvas(state: CompositionSnapshot, layers: [Layer]) -> CIImage? {
+    private static func hdrCanvas(state: CompositionSnapshot, backdropImage: CGImage?, layers: [Layer]) -> CIImage? {
         guard let headroom = layers.compactMap({ $0.images.hdr?.contentHeadroom }).max() else { return nil }
         let bounds = CGRect(x: 0, y: 0, width: state.canvas.width, height: state.canvas.height)
-        let background = state.background
-        let color = CIColor(cgColor: CGColor(srgbRed: background.red, green: background.green, blue: background.blue, alpha: 1))
-        var composite = CIImage(color: color).cropped(to: bounds)
+        var composite: CIImage
+        if let backdropImage {
+            composite = fit(CIImage(cgImage: backdropImage), into: bounds)
+        } else {
+            let background = state.background
+            let color = CIColor(cgColor: CGColor(srgbRed: background.red, green: background.green, blue: background.blue, alpha: 1))
+            composite = CIImage(color: color).cropped(to: bounds)
+        }
         if state.textureStrength > 0, let grain = CanvasPaper.texture(for: state.material) {
             let tiled = CIImage(cgImage: grain)
                 .applyingFilter("CIAffineTile", parameters: ["inputTransform": CGAffineTransform.identity])

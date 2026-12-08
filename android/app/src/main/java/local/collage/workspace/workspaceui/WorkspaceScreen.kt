@@ -1,5 +1,7 @@
 package local.collage.workspace.workspaceui
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -63,6 +65,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.window.core.layout.WindowSizeClass
 import local.collage.workspace.R
@@ -99,6 +102,14 @@ fun WorkspaceScreen(
     modifier: Modifier = Modifier,
 ) {
     val snapshot by controller.compositionStore.snapshot.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val copyAgentPrompt: () -> Unit = {
+        controller.agentPromptForActivePage()?.let { prompt ->
+            context.getSystemService(ClipboardManager::class.java)
+                ?.setPrimaryClip(ClipData.newPlainText("交给 AI", prompt.text))
+            controller.showBanner("已复制说明。粘贴到 Agent 后，按顺序附上这 ${prompt.photoCount} 张照片")
+        }
+    }
     val usage by controller.compositionStore.stagedUsage.collectAsStateWithLifecycle()
     val undoState by controller.compositionStore.undoState.collectAsStateWithLifecycle()
     val libraryState by controller.assetLibrary.state.collectAsStateWithLifecycle()
@@ -294,6 +305,7 @@ fun WorkspaceScreen(
                         onRandomize = controller::randomizeActivePage,
                         onSmartPair = controller::runOrCancelSmartPairing,
                         onToggleKeep = controller::toggleKeepSelectedSlot,
+                        onHandOffToAgent = copyAgentPrompt,
                         onStageOrNewDraft = controller::stageCurrentDraft,
                         onDismissPairReason = controller::dismissPairReason,
                         modifier = mod,

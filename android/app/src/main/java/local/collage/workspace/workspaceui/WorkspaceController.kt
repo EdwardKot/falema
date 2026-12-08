@@ -11,6 +11,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import local.collage.workspace.assetlibrary.AssetLibraryStore
@@ -20,6 +22,8 @@ import local.collage.workspace.composition.CollagePage
 import local.collage.workspace.composition.CompositionSnapshot
 import local.collage.workspace.composition.CompositionStore
 import local.collage.workspace.composition.SlotAddress
+import local.collage.workspace.export.AgentHandoffPrompt
+import local.collage.workspace.export.AgentPrompt
 import local.collage.workspace.export.BatchBlockingIssue
 import local.collage.workspace.export.ExportDestination
 import local.collage.workspace.export.ExportScope
@@ -133,6 +137,20 @@ class WorkspaceController(
             }
         }
 
+        // Background smart-pairing pre-analysis: profile the open folder while the user browses so
+        // the first tap is (nearly) instant. Restarts on folder/content change, pauses during a tap.
+        scope.launch {
+            combine(assetLibrary.state, _uiState.map { it.isSmartPairing }.distinctUntilChanged()) { library, pairing ->
+                PrewarmKey(library.selectedFolderId, library.loading, library.visibleAssets.size, pairing)
+            }.distinctUntilChanged().collectLatest { key ->
+                if (key.loading || key.paused || key.count < 2) return@collectLatest
+                delay(1_500) // let the thumbnail grid decode first
+                val usage = compositionStore.stagedUsage.value.counts
+                val ordered = assetLibrary.current.visibleAssets.sortedBy { (usage[it.id] ?: 0) > 0 }
+                smartPairing.prewarm(ordered)
+            }
+        }
+
         // Reactive background batch validation (zero Main-thread SAF/ContentResolver I/O)
         scope.launch {
             combine(
@@ -148,6 +166,8 @@ class WorkspaceController(
             }
         }
     }
+
+    private data class PrewarmKey(val folderId: String?, val loading: Boolean, val count: Int, val paused: Boolean)
 
     fun activePage(snapshot: CompositionSnapshot = compositionStore.current): CollagePage {
         val pageId = _uiState.value.selectedPageId
@@ -460,6 +480,19 @@ class WorkspaceController(
                 _uiState.update { it.copy(isSmartPairing = false) }
             }
         }
+    }
+
+    /** 「交给 AI」 text for the active canvas; null, with a banner, when the canvas has no photos. */
+    internal fun agentPromptForActivePage(): AgentPrompt? {
+        val snapshot = compositionStore.current
+        val assets = assetLibrary.current.allAssets
+        val names = AgentHandoffPrompt.photoIds(activePage(snapshot)) { it in assets }
+            .map { assets.getValue(it).displayName }
+        if (names.isEmpty()) {
+            showBanner("画布上还没有照片")
+            return null
+        }
+        return AgentPrompt(AgentHandoffPrompt.text(names, snapshot.canvas.clamped, snapshot.preset.title), names.size)
     }
 
     fun toggleEyedropper() {

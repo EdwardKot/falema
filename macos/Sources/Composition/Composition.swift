@@ -44,6 +44,7 @@ final class Composition {
             $0.canvas = preset.canvas.clamped
             $0.arrangement = preset.arrangement
             $0.background = preset.background
+            $0.backdrop = preset.backdrop?.isValid == true ? preset.backdrop : nil
             $0.material = preset.material ?? .plain
             $0.paperStrength = preset.paperStrength
         }
@@ -78,7 +79,18 @@ final class Composition {
     }
 
     func setBackground(_ color: BackgroundColor, undo: UndoManager?) {
-        edit("背景色", undo: undo) { $0.background = color }
+        edit("背景色", undo: undo) {
+            $0.background = color
+            $0.backdrop = nil
+        }
+    }
+
+    func setBackdrop(_ backdrop: CanvasBackdrop, fallbackColor: BackgroundColor, undo: UndoManager?) {
+        guard backdrop.isValid, fallbackColor.isValid else { return }
+        edit("柔和底色", undo: undo) {
+            $0.background = fallbackColor
+            $0.backdrop = backdrop
+        }
     }
 
     func setSpacing(_ key: WritableKeyPath<Arrangement, Double>, pixels: Double, undo: UndoManager?) {

@@ -39,6 +39,9 @@ class PageRasterizer(
         snapshot: CompositionSnapshot,
         assetSizes: Map<String, PixelSize>,
     ): RasterizedPage = withContext(Dispatchers.Default) {
+        // Defensive: never allocate beyond the 6144 px working cap even if a stale snapshot slips through.
+        @Suppress("NAME_SHADOWING")
+        val snapshot = snapshot.copy(canvas = snapshot.canvas.clamped)
         val canvasWidth = snapshot.canvas.width
         val canvasHeight = snapshot.canvas.height
 

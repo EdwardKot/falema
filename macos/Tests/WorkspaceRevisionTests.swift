@@ -13,7 +13,7 @@ struct WorkspaceRevisionTests {
         let workspace = WorkspaceView(
             library: library, composition: composition, images: images, export: ExportSession(),
             presets: CustomPresetLibrary(), colors: colors,
-            pairing: PhotoPairing(colors: colors), project: ProjectSession(),
+            pairing: PhotoPairing(), project: ProjectSession(),
             editing: WorkspaceEditing(composition: composition, library: library)
         )
         let window = NSWindow(

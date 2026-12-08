@@ -23,6 +23,22 @@ final class ExportSession {
         min(3, max(2, ProcessInfo.processInfo.activeProcessorCount / 3))
     }
 
+    /// Scale concurrency down for high-megapixel canvases (e.g. 6144×6144 = 37.7 MP)
+    /// so peak SDR/HDR working buffers stay bounded on unified memory.
+    nonisolated static func concurrencyLimit(for canvas: PixelSize, pageCount: Int, baseLimit: Int) -> Int {
+        let clamped = canvas.clamped
+        let pixels = Int64(clamped.width) * Int64(clamped.height)
+        let pixelBudgetCap: Int
+        if pixels > 16_000_000 {
+            pixelBudgetCap = 1
+        } else if pixels > 6_000_000 {
+            pixelBudgetCap = min(2, baseLimit)
+        } else {
+            pixelBudgetCap = baseLimit
+        }
+        return max(1, min(pixelBudgetCap, max(1, pageCount)))
+    }
+
     private(set) var progress: Double?
     private(set) var message: String?
     private(set) var completedSummary: String?
@@ -59,7 +75,7 @@ final class ExportSession {
         let state = job.state
         let assets = job.assets
         let folder = job.folder
-        let limit = min(maxConcurrency, max(1, items.count))
+        let limit = Self.concurrencyLimit(for: state.canvas, pageCount: items.count, baseLimit: maxConcurrency)
 
         message = nil
         completedSummary = nil

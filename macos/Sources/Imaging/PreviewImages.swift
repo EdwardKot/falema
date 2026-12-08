@@ -22,8 +22,8 @@ final class PreviewImages: Sendable {
     private let canvas: ImageCache
 
     init(
-        thumbnailByteBudget: Int = 48 * 1024 * 1024,
-        canvasByteBudget: Int = 24 * 1024 * 1024,
+        thumbnailByteBudget: Int = 80 * 1024 * 1024,
+        canvasByteBudget: Int = 96 * 1024 * 1024,
         thumbnailConcurrency: Int = 5,
         canvasConcurrency: Int = 2,
         decoder: @escaping Decoder = PreviewImages.defaultDecode
@@ -40,6 +40,11 @@ final class PreviewImages: Sendable {
             priority: .userInitiated,
             decoder: decoder
         )
+    }
+
+    func cachedImage(for request: PreviewRequest) -> CGImage? {
+        let lane = request.pixels <= Self.thumbnailMaxPixels ? thumbnails : canvas
+        return lane.cachedImage(for: request)
     }
 
     func image(for request: PreviewRequest) async -> CGImage? {
@@ -87,6 +92,10 @@ private final class ImageCache: Sendable {
         self.gate = ConcurrencyGate(limit: maxConcurrency)
         self.priority = priority
         self.decoder = decoder
+    }
+
+    func cachedImage(for request: PreviewRequest) -> CGImage? {
+        state.withLock { $0.storage.object(forKey: Key(request)) }
     }
 
     func image(for request: PreviewRequest) async -> CGImage? {

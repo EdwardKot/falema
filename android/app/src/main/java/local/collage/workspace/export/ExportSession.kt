@@ -314,7 +314,7 @@ class ExportSession(
             val completedPageNumbers = HashSet<Int>()
             val failedPageNumbers = HashSet<Int>()
             val progressMutex = Mutex()
-            val pageSemaphore = Semaphore(permits = 2)
+            val pageSemaphore = Semaphore(permits = pageConcurrency(snapshot.canvas, tasks.size))
             var completedInRun = 0
 
             try {
@@ -514,6 +514,24 @@ class ExportSession(
         } catch (t: Throwable) {
             runCatching { DocumentsContract.deleteDocument(resolver, createdUri) }
             throw t
+        }
+    }
+
+    companion object {
+        /**
+         * Pixel-adaptive page concurrency mirrored from macOS `ExportSession.concurrencyLimit`.
+         * ≤ 6 MP keeps two pages in flight, > 6 MP still allows two, > 16 MP renders strictly one
+         * page at a time so a 6144 × 6144 HDR batch never holds two ~150 MB canvases plus sources.
+         */
+        internal fun pageConcurrency(canvas: PixelSize, pageCount: Int, baseLimit: Int = 2): Int {
+            val clamped = canvas.clamped
+            val pixels = clamped.width.toLong() * clamped.height.toLong()
+            val cap = when {
+                pixels > 16_000_000L -> 1
+                pixels > 6_000_000L -> minOf(2, baseLimit)
+                else -> baseLimit
+            }
+            return maxOf(1, minOf(cap, maxOf(1, pageCount)))
         }
     }
 }

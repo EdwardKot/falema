@@ -14,7 +14,7 @@ struct LibraryGrid: View {
         GeometryReader { proxy in
             let contentWidth = max(0, proxy.size.width - WorkspaceTokens.sectionGap * 2)
             let columns = max(1, Int((contentWidth + WorkspaceTokens.gap) / (84 + WorkspaceTokens.gap)))
-            let activeDrag = dragSession.active?.photo
+            let activeDrag = dragSession.activePhoto
             ScrollViewReader { reader in
                 ScrollView {
                     LazyVGrid(

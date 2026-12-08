@@ -17,12 +17,18 @@ actor ColorAssist {
         var valSum: Double = 0
     }
 
+    struct BackdropResult: Equatable, Sendable {
+        let color: BackgroundColor
+        let backdrop: CanvasBackdrop
+    }
+
     struct PhotoProfile: Sendable {
         static let binCount = 24
         let bins: [HueBin]
         let pixelCount: Double
         let chromaticWeight: Double
         let meanValue: Double
+        let meanLuminance: Double
         let meanLinearRGB: SIMD3<Double>
     }
 
@@ -45,6 +51,165 @@ actor ColorAssist {
             items.append((profile, weight))
         }
         return Self.softBackground(from: items)
+    }
+
+    func adaptiveBackdrop(weighted contributions: [Contribution], flipped: Bool = false) async -> BackdropResult? {
+        guard !contributions.isEmpty else { return nil }
+        var items: [(profile: PhotoProfile, area: Double)] = []
+        items.reserveCapacity(contributions.count)
+        for item in contributions {
+            guard let profile = await profile(of: item.asset) else { return nil }
+            let weight = item.area.isFinite && item.area > 0 ? item.area : 0
+            items.append((profile, weight))
+        }
+        return Self.adaptiveBackdrop(from: items, flipped: flipped)
+    }
+
+    /// Soft gradient backdrop generator (pure local, deterministic, texture-free):
+    /// 1. Locks the most vivid coherent hue family across placed photos as the anchor.
+    /// 2. Picks a gentle analogous companion: a real secondary hue in the photos pulls the far end
+    ///    of the gradient at most 28° toward itself; otherwise a quiet 14° drift. Never a rainbow.
+    /// 3. Chooses airy light for everyday photos and a deep mat for night / low-key photos;
+    ///    `flipped` swaps that polarity so a second click offers the other mood.
+    /// 4. Designs every color in OKLCh with very low chroma, so the result reads as a calm colour
+    ///    with a breath of light rather than a pattern.
+    nonisolated static func adaptiveBackdrop(
+        from items: [(profile: PhotoProfile, area: Double)],
+        flipped: Bool = false
+    ) -> BackdropResult? {
+        guard !items.isEmpty else { return nil }
+        let totalArea = items.reduce(0.0) { $0 + ($1.area > 0 ? $1.area : 0) }
+        let binCount = PhotoProfile.binCount
+        var combined = Array(repeating: HueBin(), count: binCount)
+        var avgValue = 0.0
+        var avgChromaticDensity = 0.0
+
+        for item in items {
+            let weight = totalArea > 0
+                ? (item.area > 0 ? item.area / totalArea : 0)
+                : (1.0 / Double(items.count))
+            let denom = max(1.0, item.profile.pixelCount)
+            avgValue += weight * item.profile.meanValue
+            avgChromaticDensity += weight * (item.profile.chromaticWeight / denom)
+            for index in 0..<binCount {
+                let source = item.profile.bins[index]
+                let scale = weight / denom
+                combined[index].weight += source.weight * scale
+                combined[index].sinSum += source.sinSum * scale
+                combined[index].cosSum += source.cosSum * scale
+                combined[index].satSum += source.satSum * scale
+                combined[index].valSum += source.valSum * scale
+            }
+        }
+
+        // 1. Anchor: the strongest hue family, mildly favouring vivid clusters.
+        var anchorIndex = 0
+        var anchorScore = -1.0
+        for index in 0..<binCount {
+            let prev = combined[(index + binCount - 1) % binCount]
+            let curr = combined[index]
+            let next = combined[(index + 1) % binCount]
+            let smoothedWeight = 0.20 * prev.weight + 0.60 * curr.weight + 0.20 * next.weight
+            let clusterW = prev.weight + curr.weight + next.weight
+            let clusterSat = clusterW > 0 ? (prev.satSum + curr.satSum + next.satSum) / clusterW : 0
+            let score = smoothedWeight * (0.55 + 0.45 * clusterSat)
+            if score > anchorScore {
+                anchorScore = score
+                anchorIndex = index
+            }
+        }
+
+        var clusterWeight = 0.0
+        var sinSum = 0.0
+        var cosSum = 0.0
+        var satSum = 0.0
+        for offset in -1...1 {
+            let bin = combined[(anchorIndex + offset + binCount) % binCount]
+            clusterWeight += bin.weight
+            sinSum += bin.sinSum
+            cosSum += bin.cosSum
+            satSum += bin.satSum
+        }
+
+        // 3. Polarity: everyday photos sit on airy light; night / low-key photos on a deep mat.
+        let daylight = smoothstep(edge0: 0.22, edge1: 0.38, x: avgValue)
+        let dark = (daylight < 0.5) != flipped
+        let anchorSat = clusterWeight > 0 ? satSum / clusterWeight : 0
+        let isMonochrome = avgChromaticDensity < 0.012 || clusterWeight <= 0 || anchorSat < 0.08
+
+        let anchorHue: Double
+        let farHue: Double
+        let chroma: Double
+        if isMonochrome {
+            // Neutral gallery mat: warm paper in light, cool graphite in dark.
+            anchorHue = dark ? 255 : 75
+            farHue = anchorHue
+            chroma = dark ? 0.010 : 0.008
+        } else {
+            let anchor = wrapHue(atan2(sinSum, cosSum) / (2 * .pi))
+            // RGB-HSB hue to OKLCh hue keeps lightness/chroma design perceptual.
+            let anchorRGB = hsbToSRGB(hue: anchor, saturation: 0.6, brightness: 0.8)
+            anchorHue = OKLab(BackgroundColor(red: anchorRGB.x, green: anchorRGB.y, blue: anchorRGB.z)).hueDegrees
+
+            // 2. Analogous companion from a real secondary hue family when the photos have one.
+            var bestDelta: Double?
+            var bestScore = 0.0
+            for index in 0..<binCount {
+                let distance = min(abs(index - anchorIndex), binCount - abs(index - anchorIndex))
+                guard distance >= 2 else { continue }
+                let bin = combined[index]
+                guard bin.weight >= clusterWeight * 0.15 else { continue }
+                let binSat = bin.weight > 0 ? bin.satSum / bin.weight : 0
+                let score = bin.weight * (0.4 + 0.6 * binSat)
+                guard score > bestScore else { continue }
+                let binRGB = hsbToSRGB(hue: wrapHue(atan2(bin.sinSum, bin.cosSum) / (2 * .pi)), saturation: 0.6, brightness: 0.8)
+                let binHue = OKLab(BackgroundColor(red: binRGB.x, green: binRGB.y, blue: binRGB.z)).hueDegrees
+                bestScore = score
+                bestDelta = signedHueDeltaDegrees(from: anchorHue / 360, to: binHue / 360)
+            }
+            let drift = bestDelta.map { min(28, max(-28, $0 * 0.4)) } ?? 14
+            farHue = anchorHue + drift
+            chroma = dark
+                ? min(0.058, max(0.030, 0.024 + 0.046 * anchorSat))
+                : min(0.040, max(0.016, 0.012 + 0.036 * anchorSat))
+        }
+
+        let lit: OKLab
+        let base: OKLab
+        let deep: OKLab
+        let glow: OKLab
+        let pool: OKLab
+        let glowOpacity: Double
+        let poolOpacity: Double
+        if dark {
+            let l = 0.30 + 0.04 * min(1, max(0, avgValue - 0.2))
+            lit = OKLab(lightness: l + 0.055, chroma: chroma * 0.85, hueDegrees: anchorHue - 6)
+            base = OKLab(lightness: l, chroma: chroma, hueDegrees: anchorHue)
+            deep = OKLab(lightness: l - 0.075, chroma: chroma * 1.05, hueDegrees: farHue)
+            glow = OKLab(lightness: l + 0.13, chroma: chroma * 1.1, hueDegrees: anchorHue - 4)
+            pool = OKLab(lightness: l - 0.02, chroma: chroma * 1.2, hueDegrees: farHue)
+            glowOpacity = 0.30
+            poolOpacity = 0.22
+        } else {
+            let l = 0.925 + 0.02 * min(1, max(0, avgValue - 0.5))
+            lit = OKLab(lightness: min(0.985, l + 0.035), chroma: chroma * 0.6, hueDegrees: anchorHue - 6)
+            base = OKLab(lightness: l, chroma: chroma, hueDegrees: anchorHue)
+            deep = OKLab(lightness: l - 0.045, chroma: chroma * 1.25, hueDegrees: farHue)
+            glow = OKLab(lightness: 0.99, chroma: chroma * 0.35, hueDegrees: anchorHue)
+            pool = OKLab(lightness: l - 0.06, chroma: chroma * 1.35, hueDegrees: farHue)
+            glowOpacity = 0.55
+            poolOpacity = 0.20
+        }
+
+        let backdrop = CanvasBackdrop(
+            stops: [lit.srgb, base.srgb, deep.srgb],
+            angle: 52 * .pi / 180,
+            blobs: [
+                CanvasBackdrop.MeshBlob(x: 0.16, y: 0.08, radius: 1.05, color: glow.srgb, opacity: glowOpacity),
+                CanvasBackdrop.MeshBlob(x: 0.92, y: 0.96, radius: 0.85, color: pool.srgb, opacity: poolOpacity),
+            ]
+        )
+        return BackdropResult(color: base.srgb, backdrop: backdrop)
     }
 
     nonisolated static func softBackground(from items: [(profile: PhotoProfile, area: Double)]) -> BackgroundColor? {
@@ -136,8 +301,12 @@ actor ColorAssist {
 
     func tone(of asset: PhotoAsset) async -> PhotoTone? {
         guard let profile = await profile(of: asset) else { return nil }
+        return Self.tone(of: profile)
+    }
+
+    nonisolated static func tone(of profile: PhotoProfile) -> PhotoTone {
         let mean = profile.meanLinearRGB
-        return PhotoTone(color: BackgroundColor(red: Self.sRGB(mean.x), green: Self.sRGB(mean.y), blue: Self.sRGB(mean.z)))
+        return PhotoTone(color: BackgroundColor(red: sRGB(mean.x), green: sRGB(mean.y), blue: sRGB(mean.z)))
     }
 
     /// The point uses top-left coordinates normalized to the displayed photo.
@@ -178,6 +347,7 @@ actor ColorAssist {
         var pixelCount = 0.0
         var chromaticWeight = 0.0
         var valueSum = 0.0
+        var luminanceSum = 0.0
         var linearSum = SIMD3<Double>.zero
 
         for offset in stride(from: 0, to: side * side * 4, by: 4) {
@@ -189,6 +359,7 @@ actor ColorAssist {
 
             pixelCount += alpha
             linearSum += SIMD3(linear(r), linear(g), linear(b)) * alpha
+            luminanceSum += (0.2126 * r + 0.7152 * g + 0.0722 * b) * alpha
 
             let (h, s, v) = srgbToHSB(r: r, g: g, b: b)
             valueSum += v * alpha
@@ -215,6 +386,7 @@ actor ColorAssist {
             pixelCount: pixelCount,
             chromaticWeight: chromaticWeight,
             meanValue: valueSum / pixelCount,
+            meanLuminance: luminanceSum / pixelCount,
             meanLinearRGB: linearSum / pixelCount
         )
     }
@@ -237,6 +409,7 @@ actor ColorAssist {
             pixelCount: 1,
             chromaticWeight: chromaticWeight,
             meanValue: v,
+            meanLuminance: 0.2126 * red + 0.7152 * green + 0.0722 * blue,
             meanLinearRGB: SIMD3(linear(red), linear(green), linear(blue))
         )
     }
@@ -310,5 +483,17 @@ actor ColorAssist {
 
     private nonisolated static func sRGB(_ linear: Double) -> Double {
         linear <= 0.0031308 ? 12.92 * linear : 1.055 * pow(linear, 1 / 2.4) - 0.055
+    }
+
+    private nonisolated static func wrapHue(_ hue: Double) -> Double {
+        let wrapped = hue.truncatingRemainder(dividingBy: 1.0)
+        return wrapped < 0 ? wrapped + 1.0 : wrapped
+    }
+
+    private nonisolated static func signedHueDeltaDegrees(from a: Double, to b: Double) -> Double {
+        var delta = (b - a) * 360.0
+        while delta > 180.0 { delta -= 360.0 }
+        while delta < -180.0 { delta += 360.0 }
+        return delta
     }
 }

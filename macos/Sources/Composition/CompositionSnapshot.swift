@@ -1,12 +1,17 @@
 import Foundation
 
-struct BackgroundColor: Codable, Equatable, Sendable {
+struct BackgroundColor: Codable, Equatable, Hashable, Sendable {
     var red: Double
     var green: Double
     var blue: Double
 
     static let paper = Self(red: 249.0 / 255, green: 249.0 / 255, blue: 249.0 / 255)
     static let charcoal = Self(red: 17.0 / 255, green: 17.0 / 255, blue: 17.0 / 255)
+
+    var isValid: Bool {
+        red.isFinite && green.isFinite && blue.isFinite
+            && (0...1).contains(red) && (0...1).contains(green) && (0...1).contains(blue)
+    }
 }
 
 struct PhotoSlot: Identifiable, Hashable, Codable, Sendable {
@@ -52,6 +57,7 @@ struct CompositionSnapshot: Equatable, Codable, Sendable {
     var canvas: PixelSize
     var arrangement: Arrangement
     var background: BackgroundColor
+    var backdrop: CanvasBackdrop? = nil
     var preservesHDR = true
     var material: CanvasMaterial = .plain
     var paperStrength: Double?

@@ -58,7 +58,6 @@ struct ThumbnailTile: View {
             }
             .opacity(isDragging ? 0.45 : 1.0)
             .animation(WorkspaceMotion.snappy(reduceMotion: reduceMotion), value: isDragging)
-            .animation(WorkspaceMotion.snappy(reduceMotion: reduceMotion), value: hovering)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())
     }

@@ -33,41 +33,34 @@ struct InspectorPane: View {
                         Text("宽")
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                        TextField("输出宽度", value: Binding(
-                            get: { canvas.width },
-                            set: {
-                                guard composition.snapshot.preset == preset else { return }
-                                composition.setCanvasWidth($0, undo: undo)
-                            }
-                        ), format: .number.grouping(.never))
-                        .labelsHidden()
-                        .textFieldStyle(.roundedBorder)
-                        .controlSize(.small)
-                        .multilineTextAlignment(.trailing)
-                        .monospacedDigit()
-                        .frame(maxWidth: .infinity)
+                        DimensionField(
+                            label: "输出宽度",
+                            value: canvas.width,
+                            identifier: "outputWidth"
+                        ) { newWidth in
+                            guard composition.snapshot.preset == preset else { return composition.snapshot.canvas.width }
+                            composition.setCanvasWidth(newWidth, undo: undo)
+                            return composition.snapshot.canvas.width
+                        }
                         .id(preset)
-                        .accessibilityIdentifier("outputWidth")
 
                         Text("×")
                             .font(.caption)
                             .foregroundStyle(.tertiary)
+                            .padding(.horizontal, 1)
 
                         Text("高")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         if preset == .custom {
-                            TextField("输出高度", value: Binding(
-                                get: { canvas.height },
-                                set: { composition.setCanvasHeight($0, undo: undo) }
-                            ), format: .number.grouping(.never))
-                            .labelsHidden()
-                            .textFieldStyle(.roundedBorder)
-                            .controlSize(.small)
-                            .multilineTextAlignment(.trailing)
-                            .monospacedDigit()
-                            .frame(maxWidth: .infinity)
-                            .accessibilityIdentifier("outputHeight")
+                            DimensionField(
+                                label: "输出高度",
+                                value: canvas.height,
+                                identifier: "outputHeight"
+                            ) { newHeight in
+                                composition.setCanvasHeight(newHeight, undo: undo)
+                                return composition.snapshot.canvas.height
+                            }
                         } else {
                             Text(String(canvas.height))
                                 .font(.callout)
@@ -84,6 +77,7 @@ struct InspectorPane: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
+                    .help("支持 64–6144 px")
                 }
 
                 InspectorDivider()
@@ -103,26 +97,22 @@ struct InspectorPane: View {
 
                 InspectorSection(title: "背景") {
                     let sourcePage = editing.page
-                    let placements = sourcePage.placements(in: composition.snapshot, assets: assets)
                     let photoIDs = sourcePage.slots.compactMap(\.assetID)
-                    let colorAssets = photoIDs.compactMap { assets[$0] }
-                    let colorContributions: [ColorAssist.Contribution] = zip(sourcePage.slots, placements).compactMap { slot, placement in
-                        guard let assetID = slot.assetID, let asset = assets[assetID], let rect = placement.image else { return nil }
-                        return ColorAssist.Contribution(asset: asset, area: Double(rect.width * rect.height))
-                    }
+                    let hasReadablePhoto = photoIDs.contains { assets[$0] != nil }
                     let background = composition.snapshot.background
+                    let activeBackdrop = composition.snapshot.backdrop
 
                     HStack(spacing: WorkspaceTokens.gap) {
                         ColorSwatchButton(
                             title: "浅灰白",
                             color: BackgroundColor.paper.swiftUIColor,
-                            selected: background == .paper
+                            selected: activeBackdrop == nil && background == .paper
                         ) { composition.setBackground(.paper, undo: undo) }
 
                         ColorSwatchButton(
                             title: "深炭灰",
                             color: BackgroundColor.charcoal.swiftUIColor,
-                            selected: background == .charcoal
+                            selected: activeBackdrop == nil && background == .charcoal
                         ) { composition.setBackground(.charcoal, undo: undo) }
 
                         ColorPicker("自定义颜色", selection: Binding(
@@ -138,11 +128,30 @@ struct InspectorPane: View {
 
                         Spacer(minLength: 0)
 
-                        PhotoBackgroundControl(contributions: colorContributions, hasPhotos: !photoIDs.isEmpty, colors: colors) { color in
-                            editing.applyPhotoBackground(color, from: sourcePage, replacing: background, undo: undo)
+                        PhotoBackgroundControl(
+                            photoIDs: photoIDs,
+                            canGenerate: hasReadablePhoto,
+                            isActive: activeBackdrop != nil,
+                            resolveContributions: {
+                                let placements = sourcePage.placements(in: composition.snapshot, assets: assets)
+                                return zip(sourcePage.slots, placements).compactMap { slot, placement in
+                                    guard let assetID = slot.assetID, let asset = assets[assetID], let rect = placement.image else { return nil }
+                                    return ColorAssist.Contribution(asset: asset, area: Double(rect.width * rect.height))
+                                }
+                            },
+                            colors: colors
+                        ) { result in
+                            editing.applyPhotoBackdrop(
+                                result.backdrop,
+                                fallbackColor: result.color,
+                                from: sourcePage,
+                                replacingBackground: background,
+                                replacingBackdrop: activeBackdrop,
+                                undo: undo
+                            )
                         }
                         .frame(maxWidth: 108)
-                        .id(sourcePage)
+                        .id(sourcePage.id)
 
                         Button {
                             editing.pickingColor.toggle()
@@ -151,7 +160,7 @@ struct InspectorPane: View {
                                 .foregroundStyle(editing.pickingColor ? Color.accentColor : .primary)
                         }
                         .controlSize(.small)
-                        .disabled(colorAssets.isEmpty)
+                        .disabled(!hasReadablePhoto)
                         .help(editing.pickingColor ? "退出画布取色" : "从画布取色")
                         .accessibilityLabel(editing.pickingColor ? "取消取色" : "从画布取色")
                     }
@@ -236,6 +245,7 @@ struct InspectorPane: View {
     private func spacing(_ label: String, _ key: WritableKeyPath<Arrangement, Double>) -> some View {
         let canvas = composition.snapshot.canvas
         let height = Double(canvas.height)
+        let maxPixels = max(1, (PageLayout.maxSpacing * height).rounded(.down))
         let pixels = Binding(
             get: {
                 let snapshot = composition.snapshot
@@ -253,13 +263,15 @@ struct InspectorPane: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .frame(width: 40, alignment: .leading)
-            Slider(value: pixels, in: 0...(PageLayout.maxSpacing * height).rounded(.down), step: 1) {
-                Text(label)
-            } onEditingChanged: { isEditing in
+            StudioSlider(
+                value: pixels,
+                bounds: 0...maxPixels,
+                step: 1,
+                label: label,
+                valueText: "\(Int(pixels.wrappedValue)) px"
+            ) { isEditing in
                 composition.spacingGesture(isEditing, undo: undo)
             }
-            .labelsHidden()
-            .controlSize(.small)
             .frame(maxWidth: .infinity)
             TextField(label, value: pixels, format: .number.precision(.fractionLength(0)).grouping(.never))
                 .labelsHidden()
@@ -271,6 +283,57 @@ struct InspectorPane: View {
             Text("px")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// Numeric dimension field that always reconciles back to the clamped model value
+/// on submit or focus loss so out-of-range inputs (e.g. 61440) never stay stale in UI.
+private struct DimensionField: View {
+    let label: String
+    let value: Int
+    let identifier: String
+    let commit: (Int) -> Int
+
+    @State private var text: String
+    @FocusState private var isFocused: Bool
+
+    init(label: String, value: Int, identifier: String, commit: @escaping (Int) -> Int) {
+        self.label = label
+        self.value = value
+        self.identifier = identifier
+        self.commit = commit
+        _text = State(initialValue: String(value))
+    }
+
+    var body: some View {
+        TextField(label, text: $text)
+            .labelsHidden()
+            .textFieldStyle(.roundedBorder)
+            .controlSize(.small)
+            .multilineTextAlignment(.trailing)
+            .monospacedDigit()
+            .frame(maxWidth: .infinity)
+            .focused($isFocused)
+            .accessibilityIdentifier(identifier)
+            .onChange(of: text) { _, updated in
+                let digits = String(updated.filter(\.isNumber).prefix(5))
+                if digits != updated { text = digits }
+            }
+            .onSubmit { apply() }
+            .onChange(of: isFocused) { _, focused in
+                if !focused { apply() }
+            }
+            .onChange(of: value) { _, updated in
+                if !isFocused { text = String(updated) }
+            }
+    }
+
+    private func apply() {
+        if let parsed = Int(text), parsed > 0 {
+            text = String(commit(parsed))
+        } else {
+            text = String(value)
         }
     }
 }

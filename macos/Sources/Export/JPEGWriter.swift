@@ -55,15 +55,16 @@ final class JPEGWriter: Sendable {
         if FileManager.default.fileExists(atPath: target.path) { throw ExportProblem.fileExists(item.fileName) }
         let temporary = folder.appending(path: ".\(UUID().uuidString).jpg")
         defer { try? FileManager.default.removeItem(at: temporary) }
-        let images = try PageRasterizer.render(item.page, state: state, assets: assets)
-        try Task.checkCancellation()
-        let range: JPEGDynamicRange
-        if let hdr = images.hdr {
-            try hdrEncoder.write(sdr: images.sdr, hdr: hdr, to: temporary)
-            range = .hdr
-        } else {
-            try JPEGEncoder.write(images.sdr, to: temporary)
-            range = .sdr
+        let range: JPEGDynamicRange = try autoreleasepool {
+            let images = try PageRasterizer.render(item.page, state: state, assets: assets)
+            try Task.checkCancellation()
+            if let hdr = images.hdr {
+                try hdrEncoder.write(sdr: images.sdr, hdr: hdr, to: temporary)
+                return .hdr
+            } else {
+                try JPEGEncoder.write(images.sdr, to: temporary)
+                return .sdr
+            }
         }
         try Task.checkCancellation()
         try FileManager.default.moveItem(at: temporary, to: target)

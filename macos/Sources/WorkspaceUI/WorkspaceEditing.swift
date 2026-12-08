@@ -134,6 +134,20 @@ final class WorkspaceEditing {
         composition.setBackground(color, undo: undo)
     }
 
+    func applyPhotoBackdrop(
+        _ backdrop: CanvasBackdrop,
+        fallbackColor: BackgroundColor,
+        from sourcePage: CollagePage,
+        replacingBackground background: BackgroundColor,
+        replacingBackdrop previousBackdrop: CanvasBackdrop?,
+        undo: UndoManager?
+    ) {
+        guard page == sourcePage,
+              composition.snapshot.background == background,
+              composition.snapshot.backdrop == previousBackdrop else { return }
+        composition.setBackdrop(backdrop, fallbackColor: fallbackColor, undo: undo)
+    }
+
     func placeAsset(_ asset: URL, slot: UUID? = nil, undo: UndoManager?) {
         guard library.assets[asset] != nil,
               let target = slot ?? selectedAddress?.slot

@@ -1,44 +1,60 @@
 import SwiftUI
 
 struct PhotoBackgroundControl: View {
-    let contributions: [ColorAssist.Contribution]
-    let hasPhotos: Bool
+    let photoIDs: [URL]
+    let canGenerate: Bool
+    let isActive: Bool
+    let resolveContributions: () -> [ColorAssist.Contribution]
     let colors: ColorAssist
-    let apply: (BackgroundColor) -> Void
+    let apply: (ColorAssist.BackdropResult) -> Void
     @State private var task: Task<Void, Never>?
     @State private var failed = false
+    /// Second and later clicks on an active backdrop alternate between airy light and deep mat.
+    @State private var flipped = false
 
     var body: some View {
         Button {
             generate()
         } label: {
-            Label(task == nil ? "柔和底色" : "取色中…", systemImage: "wand.and.stars")
+            Label(task == nil ? "柔和底色" : "生成中…", systemImage: "wand.and.stars")
+                .foregroundStyle(isActive ? Color.accentColor : .primary)
                 .frame(maxWidth: .infinity)
         }
         .controlSize(.small)
-        .disabled(contributions.isEmpty || task != nil)
+        .disabled(!canGenerate || task != nil)
         .help(helpText)
-        .accessibilityLabel("从照片生成柔和底色")
+        .accessibilityLabel(isActive ? "切换柔和底色深浅" : "从照片生成柔和渐变底色")
+        .accessibilityAddTraits(isActive ? .isSelected : [])
         .accessibilityIdentifier("averageBackground")
-        .onChange(of: contributions) { invalidate() }
+        .onChange(of: photoIDs) { invalidate() }
         .onDisappear { invalidate() }
     }
 
     private var helpText: String {
         if failed { return "无法读取画布上的照片" }
-        if contributions.isEmpty {
-            return hasPhotos ? "无法读取画布上的照片" : "放入照片后可生成柔和底色"
+        if !canGenerate {
+            return !photoIDs.isEmpty ? "无法读取画布上的照片" : "放入照片后可生成柔和底色"
         }
-        return "从照片生成柔和底色"
+        return isActive ? "再点一次切换浅色与深色渐变" : "按画面主色生成柔和渐变底色"
     }
 
     private func generate() {
+        let items = resolveContributions()
+        guard !items.isEmpty else {
+            failed = true
+            return
+        }
         failed = false
-        let items = contributions
+        let variant = isActive ? !flipped : false
         task = Task {
-            let color = await colors.mutedAverage(weighted: items)
+            let generated = await colors.adaptiveBackdrop(weighted: items, flipped: variant)
             guard !Task.isCancelled else { return }
-            if let color { apply(color) } else { failed = true }
+            if let generated {
+                flipped = variant
+                apply(generated)
+            } else {
+                failed = true
+            }
             task = nil
         }
     }
@@ -47,5 +63,6 @@ struct PhotoBackgroundControl: View {
         task?.cancel()
         task = nil
         failed = false
+        flipped = false
     }
 }

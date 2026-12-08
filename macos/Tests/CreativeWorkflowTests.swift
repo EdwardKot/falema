@@ -32,7 +32,13 @@ struct CreativeWorkflowTests {
         #expect(await colors.mutedAverage(of: [assets[2], assets[2]]) == single)
         #expect(await colors.mutedAverage(of: []) == nil)
         #expect(await colors.tone(of: assets[2]) == .green)
-        let match = try #require(await PhotoPairing(colors: colors).match(
+        // Background pre-analysis caches every photo, so the click compares cached results only.
+        let pairing = PhotoPairing()
+        #expect(await pairing.plan(anchor: assets[0], candidates: assets).fresh.count == 2)
+        #expect(await pairing.prewarm(assets) == 3)
+        let warmed = await pairing.plan(anchor: assets[0], candidates: assets)
+        #expect(warmed.cached.count == 2 && warmed.fresh.isEmpty)
+        let match = try #require(await pairing.match(
             anchor: assets[0], candidates: Array(assets.prefix(2))
         ))
         #expect(match.photo.id == assets[1].id)
@@ -101,11 +107,41 @@ struct CreativeWorkflowTests {
         )
         #expect(!blocked.canPair && blocked.chooseAnchor() == nil)
 
+        // A lone unpinned photo on the page is the anchor (it gets a partner instead of being replaced),
+        // even when a stale library selection points elsewhere.
+        let lone = SmartPairingPool(
+            photos: photos, used: [:], locked: nil, hasLock: false,
+            preferred: photos[3].id, current: [photos[1].id], sole: photos[1]
+        )
+        #expect(lone.chooseAnchor() == photos[1])
+        #expect(!lone.partners(for: photos[1]).contains(photos[1]))
+
+        // Near-duplicates (burst frames) rank behind every genuine pair, whatever their semantic bonus.
+        let burst = PhotoPairing.score(distance: 0.32, bonus: 0.295)
+        let sameScene = PhotoPairing.score(distance: 0.55, bonus: 0.09)
+        let unrelated = PhotoPairing.score(distance: 1.1, bonus: 0)
+        #expect(sameScene < unrelated && unrelated < burst)
+
+        // Every cached photo is compared each click; only uncached ones are batched (no fixed 36-photo sample).
+        let folderPhotos = (1...300).map {
+            PhotoAsset(url: folder.appending(path: "big-\($0).jpg"), folder: folder,
+                       version: nil, size: PixelSize(width: 4, height: 3))
+        }
+        let cachedIDs = Set(folderPhotos.prefix(150).map(\.id))
+        let plan = PhotoPairing.plan(candidates: folderPhotos, excluding: folderPhotos[0]) { cachedIDs.contains($0.id) }
+        #expect(plan.cached.count == 149)
+        #expect(plan.fresh.count == PhotoPairing.freshAnalysisLimit)
+        #expect(plan.deferred == 150 - PhotoPairing.freshAnalysisLimit)
+        #expect(plan.total == 149 + PhotoPairing.freshAnalysisLimit)
+        #expect(!plan.cached.contains(folderPhotos[0]) && !plan.fresh.contains(folderPhotos[0]))
+        let small = PhotoPairing.plan(candidates: Array(folderPhotos.prefix(58)), excluding: folderPhotos[0]) { _ in false }
+        #expect(small.total == 57 && small.deferred == 0)
+
         let scores: [(match: PhotoPairing.Match, score: Float)] = [
-            (.init(photo: photos[0], reason: "测试"), 0.20),
-            (.init(photo: photos[1], reason: "测试"), 0.21),
-            (.init(photo: photos[2], reason: "测试"), 0.24),
-            (.init(photo: photos[3], reason: "测试"), 0.9),
+            (.init(photo: photos[0], relationship: nil), 0.20),
+            (.init(photo: photos[1], relationship: nil), 0.21),
+            (.init(photo: photos[2], relationship: nil), 0.24),
+            (.init(photo: photos[3], relationship: nil), 0.9),
         ]
         #expect(PhotoPairing.closeMatches(scores).map(\.photo) == Array(photos.prefix(3)))
     }
@@ -142,5 +178,122 @@ struct CreativeWorkflowTests {
         let plainBytes = try #require(plain.dataProvider?.data)
         let paperBytes = try #require(paper.dataProvider?.data)
         #expect((paperBytes as Data) != (plainBytes as Data))
+    }
+
+    @MainActor @Test func softGradientBackdropIsCalmAnalogousAndTextureFree() throws {
+        func luminance(_ color: BackgroundColor) -> Double {
+            0.2126 * color.red + 0.7152 * color.green + 0.0722 * color.blue
+        }
+        func hueDistance(_ a: BackgroundColor, _ b: BackgroundColor) -> Double {
+            let raw = abs(OKLab(a).hueDegrees - OKLab(b).hueDegrees)
+            return min(raw, 360 - raw)
+        }
+
+        // 1. Everyday photo → airy light gradient; second click (flipped) → deep mat. Night photo defaults deep.
+        let brightWarm = ColorAssist.syntheticProfile(red: 0.92, green: 0.56, blue: 0.24)
+        let darkNight = ColorAssist.syntheticProfile(red: 0.08, green: 0.14, blue: 0.28)
+        let lightResult = try #require(ColorAssist.adaptiveBackdrop(from: [(brightWarm, 400)]))
+        let deepResult = try #require(ColorAssist.adaptiveBackdrop(from: [(brightWarm, 400)], flipped: true))
+        let nightResult = try #require(ColorAssist.adaptiveBackdrop(from: [(darkNight, 400)]))
+        #expect(lightResult.backdrop.isValid && deepResult.backdrop.isValid && nightResult.backdrop.isValid)
+        #expect(luminance(lightResult.color) > 0.75)
+        #expect(luminance(deepResult.color) < 0.25)
+        #expect(luminance(nightResult.color) < 0.25)
+        #expect(lightResult.backdrop.blobs.count <= 2)
+
+        // 2. Soft, not loud: low chroma everywhere and the stops stay in one analogous family.
+        for result in [lightResult, deepResult, nightResult] {
+            for stop in result.backdrop.stops {
+                #expect(OKLab(stop).chroma < 0.08)
+                #expect(hueDistance(stop, result.color) <= 30)
+            }
+        }
+        // The warm photo keeps a warm backdrop.
+        let warmHue = OKLab(lightResult.color).hueDegrees
+        #expect(warmHue > 30 && warmHue < 90)
+
+        // 3. A real secondary hue only nudges the far end of the gradient (≤ 28°), never a rainbow.
+        let orange = ColorAssist.syntheticProfile(red: 0.95, green: 0.45, blue: 0.12)
+        let green = ColorAssist.syntheticProfile(red: 0.32, green: 0.82, blue: 0.20)
+        let dual = try #require(ColorAssist.adaptiveBackdrop(from: [(orange, 300), (green, 180)]))
+        let drift = hueDistance(dual.backdrop.stops[1], dual.backdrop.stops[2])
+        #expect(drift > 8 && drift <= 30)
+
+        // 4. Monochrome stays a near-neutral mat.
+        let brightMono = ColorAssist.syntheticProfile(red: 0.82, green: 0.82, blue: 0.82)
+        let darkMono = ColorAssist.syntheticProfile(red: 0.12, green: 0.12, blue: 0.12)
+        let lightMono = try #require(ColorAssist.adaptiveBackdrop(from: [(brightMono, 100)]))
+        let deepMono = try #require(ColorAssist.adaptiveBackdrop(from: [(darkMono, 100)]))
+        #expect(luminance(lightMono.color) > 0.80 && OKLab(lightMono.color).chroma < 0.015)
+        #expect(luminance(deepMono.color) < 0.25 && OKLab(deepMono.color).chroma < 0.02)
+
+        // 5. Renderer: deterministic, visibly a gradient, and texture-free (neighbouring pixels differ by ≤ 2/255).
+        let canvas = PixelSize(width: 240, height: 320)
+        let darkResult = deepResult
+        for spec in [lightResult.backdrop, deepResult.backdrop] {
+            let imgA = try #require(BackdropRenderer.image(for: spec, canvasSize: canvas, maxPixels: 320))
+            let imgB = try #require(BackdropRenderer.image(for: spec, canvasSize: canvas, maxPixels: 320))
+            #expect(imgA.width == 240 && imgA.height == 320)
+            let dataA = try #require(imgA.dataProvider?.data as Data?)
+            #expect(dataA == (imgB.dataProvider?.data as Data?))
+            let bytes = [UInt8](dataA)
+            let row = imgA.bytesPerRow
+            // Texture-free: every pixel stays within 3/255 of its 9×9 neighbourhood mean
+            // (Core Graphics' own ±1–2 gradient dither passes; grain or flow-field folds do not).
+            var maxDeviation = 0.0
+            for y in stride(from: 4, to: imgA.height - 4, by: 3) {
+                for x in stride(from: 4, to: imgA.width - 4, by: 3) {
+                    for c in 0..<3 {
+                        var sum = 0
+                        for dy in -4...4 {
+                            for dx in -4...4 { sum += Int(bytes[(y + dy) * row + (x + dx) * 4 + c]) }
+                        }
+                        let deviation = abs(Double(bytes[y * row + x * 4 + c]) - Double(sum) / 81)
+                        maxDeviation = max(maxDeviation, deviation)
+                    }
+                }
+            }
+            #expect(maxDeviation <= 3)
+            let topLeft = Int(bytes[0]) + Int(bytes[1]) + Int(bytes[2])
+            let last = (imgA.height - 1) * row + (imgA.width - 1) * 4
+            let bottomRight = Int(bytes[last]) + Int(bytes[last + 1]) + Int(bytes[last + 2])
+            #expect(topLeft - bottomRight >= 9)
+        }
+
+        var solidState = CompositionSnapshot()
+        solidState.canvas = canvas
+        solidState.background = darkResult.color
+        let solidRender = try PageRasterizer.render(solidState.draft, state: solidState, assets: [:]).sdr
+        var gradientState = solidState
+        gradientState.backdrop = darkResult.backdrop
+        let gradientRender = try PageRasterizer.render(gradientState.draft, state: gradientState, assets: [:]).sdr
+        #expect((gradientRender.dataProvider?.data as Data?) != (solidRender.dataProvider?.data as Data?))
+
+        // v0.0.17 silk specs (extra flow/grain keys) still decode and render as a clean gradient.
+        let legacy = Data("""
+        {"stops":[{"red":0.9,"green":0.88,"blue":0.85},{"red":0.8,"green":0.78,"blue":0.75}],
+         "angle":0.6,"flowDepth":1.3,"flowOpacity":0.5,"blobs":[],"vignette":0.2,"grain":0.03,"seed":7}
+        """.utf8)
+        let legacySpec = try JSONDecoder().decode(CanvasBackdrop.self, from: legacy)
+        #expect(legacySpec.isValid && legacySpec.stops.count == 2)
+
+        // 6. Composition undo + solid color clears the backdrop + Codable round-trip.
+        let model = Composition()
+        let undo = UndoManager()
+        undo.groupsByEvent = false
+        undo.beginUndoGrouping()
+        model.setBackdrop(darkResult.backdrop, fallbackColor: darkResult.color, undo: undo)
+        undo.endUndoGrouping()
+        #expect(model.snapshot.backdrop == darkResult.backdrop)
+        #expect(model.snapshot.background == darkResult.color)
+
+        let encoded = try JSONEncoder().encode(model.snapshot)
+        let decoded = try JSONDecoder().decode(CompositionSnapshot.self, from: encoded)
+        #expect(decoded.backdrop == darkResult.backdrop)
+
+        model.setBackground(.paper, undo: nil)
+        #expect(model.snapshot.backdrop == nil)
+        undo.undo()
+        #expect(model.snapshot.backdrop == nil)
     }
 }

@@ -1,6 +1,12 @@
 package local.collage.workspace.pairingassist
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import local.collage.workspace.assetlibrary.PhotoAsset
 import local.collage.workspace.colorassist.ColorAssistEngine
 import local.collage.workspace.colorassist.SoftBackgroundMath
@@ -17,12 +23,31 @@ data class SmartPairSuggestion(
 
 /**
  * Lightweight on-device smart pairing engine.
- * Excludes staged photos, samples up to 36 candidates, evaluates hue harmony, luminance balance,
- * and orientation complementarity with zero heavy ML binary bloat.
+ * Excludes staged photos, compares every profiled photo in the folder (analysing at most 120 new ones
+ * per tap), evaluates hue harmony, luminance balance,
+ * orientation complementarity and near-duplicates with zero heavy ML binary bloat.
+ *
+ * Anchor rules mirror macOS `SmartPairingPool`: a pinned photo anchors the page; otherwise a lone
+ * photo already on the page anchors it (it gets partners instead of being replaced).
  */
 class SmartPairingEngine(
     private val colorAssist: ColorAssistEngine,
 ) {
+    /**
+     * Profiles the folder in the background (colour profile + near-duplicate signature) so the
+     * first smart pairing tap only compares cached results. Cancel freely: finished photos stay cached.
+     */
+    suspend fun prewarm(photos: List<PhotoAsset>) {
+        val todo = photos.asSequence().filter { !colorAssist.hasProfile(it.id) }.take(PREWARM_LIMIT).toList()
+        if (todo.isEmpty()) return
+        val gate = Semaphore(PREWARM_CONCURRENCY)
+        coroutineScope {
+            for (asset in todo) {
+                launch { gate.withPermit { colorAssist.profileOf(asset.id) } }
+            }
+        }
+    }
+
     suspend fun propose(
         slots: List<PhotoSlot>,
         keepingSlotId: String?,
@@ -30,83 +55,136 @@ class SmartPairingEngine(
         stagedUsage: Map<String, Int>,
         previousPair: Set<String> = emptySet(),
     ): SmartPairSuggestion? {
-        if (slots.size < 2) return null
-        val targetSlots = slots.filter { it.id != keepingSlotId }
-        if (targetSlots.isEmpty()) return null
-
-        val keptAssetId = slots.firstOrNull { it.id == keepingSlotId }?.assetId
-        val keptAsset = keptAssetId?.let { id -> candidates.firstOrNull { it.id == id } }
-
-        // Exclude already-staged photos (matching macOS spec)
-        val unusedPool = candidates.filter { asset ->
-            asset.id != keptAssetId && (stagedUsage[asset.id] ?: 0) == 0
+        val plan = SmartPairingRules.plan(slots, keepingSlotId, candidates, stagedUsage) ?: return null
+        // Compare every photo already profiled; analyse at most FRESH_ANALYSIS_LIMIT new ones per tap.
+        val considered = SmartPairingRules.considered(plan.pool, colorAssist::hasProfile, Random.Default)
+        val loaded = coroutineScope {
+            (listOfNotNull(plan.anchor) + considered).map { asset ->
+                async { asset.id to colorAssist.profileOf(asset.id) }
+            }.awaitAll()
         }
-        if (unusedPool.size < targetSlots.size) return null
-
-        val sampled = unusedPool.shuffled(Random.Default).take(MAX_SAMPLE_CANDIDATES)
+        coroutineContext.ensureActive()
         val profiles = LinkedHashMap<String, SoftBackgroundMath.PhotoProfile>()
-
-        if (keptAsset != null) {
-            colorAssist.profileOf(keptAsset.id)?.let { profiles[keptAsset.id] = it }
-        }
-        for (asset in sampled) {
-            coroutineContext.ensureActive()
-            colorAssist.profileOf(asset.id)?.let { profiles[asset.id] = it }
-        }
-
-        val analyzed = sampled.filter { profiles.containsKey(it.id) }
-        if (analyzed.size < targetSlots.size) return null
-
-        // Anchor photo: either the pinned photo or a strong candidate from the sampled pool
-        val anchor = keptAsset?.takeIf { profiles.containsKey(it.id) } ?: analyzed.first()
-        val anchorProfile = profiles[anchor.id] ?: return null
-
-        if (targetSlots.size == 1 && keptAsset != null) {
-            val scored = analyzed.map { candidate ->
-                val p = profiles[candidate.id]!!
-                val (score, reason) = scorePair(anchor, anchorProfile, candidate, p, previousPair)
-                Triple(candidate, score, reason)
-            }.sortedByDescending { it.second }
-
-            val topChoices = scored.take(min(5, scored.size))
-            val picked = topChoices.random()
-            return SmartPairSuggestion(
-                assignments = mapOf(targetSlots.first().id to picked.first.id),
-                reason = picked.third,
-            )
-        }
-
-        // Unpinned multi-slot: evaluate best pairs among sampled candidates
-        val pairCandidates = ArrayList<Triple<Pair<PhotoAsset, PhotoAsset>, Double, String>>()
-        val limit = min(analyzed.size, 24)
-        for (i in 0 until limit) {
-            for (j in i + 1 until limit) {
-                val a = analyzed[i]
-                val b = analyzed[j]
-                val pa = profiles[a.id] ?: continue
-                val pb = profiles[b.id] ?: continue
-                val (score, reason) = scorePair(a, pa, b, pb, previousPair)
-                pairCandidates.add(Triple(a to b, score, reason))
-            }
-        }
-        if (pairCandidates.isEmpty()) return null
-        val topPairs = pairCandidates.sortedByDescending { it.second }.take(5)
-        val chosen = topPairs.random()
-        val chosenList = mutableListOf(chosen.first.first, chosen.first.second)
-
-        // If page has 3+ slots, append additional harmonious unused photos
-        if (targetSlots.size > 2) {
-            val used = chosenList.mapTo(HashSet()) { it.id }
-            val extras = analyzed.filter { it.id !in used }.take(targetSlots.size - 2)
-            chosenList.addAll(extras)
-        }
-
-        if (chosenList.size < targetSlots.size) return null
-        val assignments = targetSlots.zip(chosenList).associate { (slot, asset) -> slot.id to asset.id }
-        return SmartPairSuggestion(assignments = assignments, reason = chosen.third)
+        for ((id, profile) in loaded) if (profile != null) profiles[id] = profile
+        val signatures = profiles.keys.associateWith { colorAssist.signatureOf(it) }
+        return SmartPairingRules.choose(plan, considered, profiles, signatures, previousPair, Random.Default)
     }
 
-    private fun scorePair(
+}
+
+private const val PREWARM_LIMIT = 512
+private const val PREWARM_CONCURRENCY = 2
+
+/** Pure selection rules (no I/O), shared by [SmartPairingEngine] and the JVM tests. */
+internal object SmartPairingRules {
+    private const val TOP_CHOICES = 5
+
+    /** New (unprofiled) photos analysed per tap; profiled ones are always compared. */
+    const val FRESH_ANALYSIS_LIMIT = 120
+
+    /** Random seed photos for an unpinned page; each is ranked against every other candidate. */
+    private const val PAIR_SEEDS = 8
+
+    /** Every profiled photo plus a random batch of unprofiled ones (no fixed-size sample). */
+    fun considered(pool: List<PhotoAsset>, isProfiled: (String) -> Boolean, random: Random): List<PhotoAsset> {
+        val (profiled, fresh) = pool.partition { isProfiled(it.id) }
+        return profiled + fresh.shuffled(random).take(FRESH_ANALYSIS_LIMIT)
+    }
+
+    /** Larger than the whole positive score range, so a burst twin only wins when nothing else exists. */
+    const val DUPLICATE_PENALTY = 10.0
+
+    /** Random variety only among comparable results (mirrors macOS `PhotoPairing.closeMatches`). */
+    private const val CLOSE_SCORE_MARGIN = 1.0
+
+    private inline fun <T> closeChoices(sortedDescending: List<T>, score: (T) -> Double): List<T> {
+        val best = score(sortedDescending.first())
+        return sortedDescending.take(TOP_CHOICES).takeWhile { score(it) >= best - CLOSE_SCORE_MARGIN }
+    }
+
+    class Plan(
+        val anchor: PhotoAsset?,
+        val targetSlots: List<PhotoSlot>,
+        val pool: List<PhotoAsset>,
+    )
+
+    fun plan(
+        slots: List<PhotoSlot>,
+        keepingSlotId: String?,
+        candidates: List<PhotoAsset>,
+        stagedUsage: Map<String, Int>,
+    ): Plan? {
+        if (slots.size < 2) return null
+        val unused = { id: String -> (stagedUsage[id] ?: 0) == 0 }
+        val pinnedSlot = slots.firstOrNull { it.id == keepingSlotId && it.assetId != null }
+        val loneSlot = if (pinnedSlot == null) {
+            slots.singleOrNull { it.assetId != null }?.takeIf { slot -> slot.assetId?.let(unused) == true }
+        } else {
+            null
+        }
+        val anchorSlot = pinnedSlot ?: loneSlot
+        val anchorId = anchorSlot?.assetId
+        val anchor = anchorId?.let { id -> candidates.firstOrNull { it.id == id } }
+        val targetSlots = slots.filter { it.id != anchorSlot?.id }
+        val pool = candidates.filter { it.id != anchorId && unused(it.id) }
+        if (targetSlots.isEmpty() || pool.size < targetSlots.size) return null
+        return Plan(anchor, targetSlots, pool)
+    }
+
+    fun choose(
+        plan: Plan,
+        sampled: List<PhotoAsset>,
+        profiles: Map<String, SoftBackgroundMath.PhotoProfile>,
+        signatures: Map<String, NearDuplicate.Signature?>,
+        previousPair: Set<String>,
+        random: Random,
+    ): SmartPairSuggestion? {
+        val analyzed = sampled.filter { profiles.containsKey(it.id) }
+        val needed = plan.targetSlots.size
+        if (analyzed.size < needed) return null
+
+        fun score(a: PhotoAsset, b: PhotoAsset): Pair<Double, String> {
+            val (base, reason) = scorePair(a, profiles.getValue(a.id), b, profiles.getValue(b.id), previousPair)
+            val duplicate = NearDuplicate.isNearDuplicate(signatures[a.id], signatures[b.id])
+            return (if (duplicate) base - DUPLICATE_PENALTY else base) to reason
+        }
+
+        val anchor = plan.anchor?.takeIf { profiles.containsKey(it.id) }
+        val chosen = ArrayList<PhotoAsset>(needed + 1)
+        val reason: String
+        if (anchor != null) {
+            val ranked = analyzed.map { it to score(anchor, it) }.sortedByDescending { it.second.first }
+            val picked = closeChoices(ranked) { it.second.first }.random(random)
+            chosen += anchor
+            chosen += picked.first
+            reason = picked.second.second
+        } else {
+            val pairs = ArrayList<Triple<PhotoAsset, PhotoAsset, Pair<Double, String>>>()
+            for (seed in analyzed.shuffled(random).take(PAIR_SEEDS)) {
+                for (other in analyzed) if (other !== seed) pairs += Triple(seed, other, score(seed, other))
+            }
+            if (pairs.isEmpty()) return null
+            val picked = closeChoices(pairs.sortedByDescending { it.third.first }) { it.third.first }.random(random)
+            chosen += picked.first
+            chosen += picked.second
+            reason = picked.third.second
+        }
+
+        // Extra slots (3+): greedily add the photo that harmonises best with everything already chosen.
+        val partnersNeeded = needed + (if (anchor != null) 1 else 0)
+        while (chosen.size < partnersNeeded) {
+            val next = analyzed.filter { it !in chosen }
+                .maxByOrNull { candidate -> chosen.sumOf { score(it, candidate).first } / chosen.size }
+                ?: return null
+            chosen += next
+        }
+
+        val partners = if (anchor != null) chosen.drop(1) else chosen
+        val assignments = plan.targetSlots.zip(partners).associate { (slot, asset) -> slot.id to asset.id }
+        return SmartPairSuggestion(assignments = assignments, reason = reason)
+    }
+
+    fun scorePair(
         a: PhotoAsset,
         pa: SoftBackgroundMath.PhotoProfile,
         b: PhotoAsset,
@@ -166,9 +244,5 @@ class SmartPairingEngine(
 
         val summary = if (reasons.isEmpty()) "色调与影调搭配" else reasons.take(2).joinToString(" · ")
         return score to summary
-    }
-
-    companion object {
-        private const val MAX_SAMPLE_CANDIDATES = 36
     }
 }

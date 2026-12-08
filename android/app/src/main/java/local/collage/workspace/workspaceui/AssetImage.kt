@@ -23,6 +23,9 @@ import local.collage.workspace.imaging.PreviewImageCache
 
 /**
  * Hardware-accelerated image renderer with gentle 140ms decode fade-in and zero re-decode on relayout.
+ * A cache hit renders on frame 0 with no fade. When [placeholderMaxSidePx] is given, an already
+ * cached smaller decode (e.g. the 360px library thumbnail) stands in until the full size arrives,
+ * so canvas slots never flash a gray block (mirrors macOS AssetImageView).
  */
 @Composable
 fun AssetImage(
@@ -32,9 +35,13 @@ fun AssetImage(
     contentDescription: String?,
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Fit,
+    placeholderMaxSidePx: Int? = null,
 ) {
     var bitmap by remember(assetId, maxSidePx) {
         mutableStateOf<Bitmap?>(imageCache.getCached(assetId, maxSidePx, software = false))
+    }
+    val placeholder = remember(assetId, placeholderMaxSidePx) {
+        placeholderMaxSidePx?.let { imageCache.getCached(assetId, it, software = false) }
     }
 
     LaunchedEffect(assetId, maxSidePx) {
@@ -43,7 +50,8 @@ fun AssetImage(
         }
     }
 
-    val loaded = bitmap != null
+    val shown = bitmap?.takeUnless { it.isRecycled } ?: placeholder?.takeUnless { it.isRecycled }
+    val loaded = shown != null
     val alpha by animateFloatAsState(
         targetValue = if (loaded) 1f else 0f,
         animationSpec = tween(durationMillis = WorkspaceMotion.GentleMs),
@@ -51,8 +59,8 @@ fun AssetImage(
     )
 
     Box(modifier = modifier) {
-        val bmp = bitmap
-        if (bmp != null && !bmp.isRecycled) {
+        val bmp = shown
+        if (bmp != null) {
             val imageBitmap = remember(bmp) { bmp.asImageBitmap() }
             Image(
                 bitmap = imageBitmap,

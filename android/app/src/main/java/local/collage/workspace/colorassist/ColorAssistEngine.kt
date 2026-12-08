@@ -7,6 +7,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import local.collage.workspace.composition.BackgroundColor
 import local.collage.workspace.imaging.PreviewImageCache
+import local.collage.workspace.pairingassist.NearDuplicate
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.coroutineContext
 
@@ -23,11 +24,18 @@ class ColorAssistEngine(
     )
 
     private val profileCache = ConcurrentHashMap<String, SoftBackgroundMath.PhotoProfile>()
+    private val signatureCache = ConcurrentHashMap<String, NearDuplicate.Signature>()
+
+    /** Near-duplicate signature computed alongside [profileOf] from the same 48 × 48 pixels. */
+    fun signatureOf(assetId: String): NearDuplicate.Signature? = signatureCache[assetId]
 
     fun cachedProfileCount(): Int = profileCache.size
 
+    fun hasProfile(assetId: String): Boolean = profileCache.containsKey(assetId)
+
     fun clear() {
         profileCache.clear()
+        signatureCache.clear()
     }
 
     suspend fun profileOf(assetId: String): SoftBackgroundMath.PhotoProfile? {
@@ -39,23 +47,26 @@ class ColorAssistEngine(
         ) ?: return null
         coroutineContext.ensureActive()
 
-        val profile = withContext(Dispatchers.Default) {
+        val (profile, signature) = withContext(Dispatchers.Default) {
             val scaled = Bitmap.createScaledBitmap(bitmap, 48, 48, true)
             try {
                 val pixels = IntArray(48 * 48)
                 scaled.getPixels(pixels, 0, 48, 0, 0, 48, 48)
-                SoftBackgroundMath.analyzeArgbPixels(pixels)
+                SoftBackgroundMath.analyzeArgbPixels(pixels) to NearDuplicate.signature(pixels, 48, 48)
             } finally {
                 if (scaled !== bitmap && !scaled.isRecycled) {
                     scaled.recycle()
                 }
             }
-        } ?: return null
+        }
+        if (profile == null) return null
 
-        if (profileCache.size >= 512) {
+        if (profileCache.size >= 1024) {
             profileCache.clear()
+            signatureCache.clear()
         }
         profileCache[assetId] = profile
+        signature?.let { signatureCache[assetId] = it }
         return profile
     }
 

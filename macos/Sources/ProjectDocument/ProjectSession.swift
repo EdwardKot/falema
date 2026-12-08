@@ -15,7 +15,7 @@ final class ProjectSession {
         if let saved { return snapshot != saved || folders != savedFolders }
         return !snapshot.referencedAssets.isEmpty || !snapshot.stagedPages.isEmpty
             || snapshot.canvas != PublicationPreset.xiaohongshu.canvas || !folders.isEmpty
-            || snapshot.background != .paper || snapshot.material != .plain || snapshot.textureStrength != 1 || !snapshot.preservesHDR
+            || snapshot.background != .paper || snapshot.backdrop != nil || snapshot.material != .plain || snapshot.textureStrength != 1 || !snapshot.preservesHDR
             || snapshot.preset != .xiaohongshu || snapshot.arrangement != PublicationPreset.xiaohongshu.arrangement
             || snapshot.draft.template != .stacked || snapshot.draft.slots.count != 2
     }

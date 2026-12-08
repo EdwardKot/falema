@@ -1,7 +1,32 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-struct ProjectControls: View {
+@MainActor
+struct ProjectMenuActions {
+    let busy: Bool
+    let missingAssets: [URL]
+    let missingFolders: [URL]
+    let openProject: () -> Void
+    let saveProject: () -> Void
+    let saveProjectAs: () -> Void
+    let relinkFolder: (URL) -> Void
+    let relinkPhoto: (URL) -> Void
+}
+
+private struct ProjectMenuActionsKey: FocusedValueKey {
+    typealias Value = ProjectMenuActions
+}
+
+extension FocusedValues {
+    var projectMenuActions: ProjectMenuActions? {
+        get { self[ProjectMenuActionsKey.self] }
+        set { self[ProjectMenuActionsKey.self] = newValue }
+    }
+}
+
+/// Hosts project open/save/relink operations, Finder `.flmproject` incoming URL handling,
+/// confirmation dialogs, and File-menu commands without cluttering the window toolbar.
+struct ProjectSessionHost: ViewModifier {
     let project: ProjectSession
     let composition: Composition
     let library: AssetLibrary
@@ -16,60 +41,37 @@ struct ProjectControls: View {
             .sorted { $0.path < $1.path }
     }
 
-    var body: some View {
-        Menu {
-            Button("打开工程…") { requestOpen(nil) }
-            .keyboardShortcut("o")
-            Button("保存工程") { save(asNew: false) }
-                .keyboardShortcut("s")
-            Button("另存为…") { save(asNew: true) }
-                .keyboardShortcut("s", modifiers: [.command, .shift])
-            if !missing.isEmpty {
-                Divider()
-                let folders = library.missingFolders(for: Set(missing))
-                if !folders.isEmpty {
-                    Menu("重新定位素材文件夹") {
-                        ForEach(folders, id: \.self) { root in
-                            Button(root.lastPathComponent) { relinkFolder(root) }.help(root.path)
-                        }
-                    }
-                }
-                Menu("重新定位缺失照片") {
-                    ForEach(missing, id: \.self) { source in
-                        Button(source.lastPathComponent) { relink(source) }.help(source.path)
-                    }
-                }
+    func body(content: Content) -> some View {
+        let missingAssets = missing
+        let missingFolders = missingAssets.isEmpty ? [] : library.missingFolders(for: Set(missingAssets))
+        let actions = ProjectMenuActions(
+            busy: project.busy,
+            missingAssets: missingAssets,
+            missingFolders: missingFolders,
+            openProject: { requestOpen(nil) },
+            saveProject: { save(asNew: false) },
+            saveProjectAs: { save(asNew: true) },
+            relinkFolder: { relinkFolder($0) },
+            relinkPhoto: { relink($0) }
+        )
+
+        content
+            .focusedSceneValue(\.projectMenuActions, actions)
+            .confirmationDialog("当前内容有未保存的修改", isPresented: $confirmOpen) {
+                Button("放弃修改并打开", role: .destructive) { open(pendingURL) }
+                Button("取消", role: .cancel) {}
             }
-        } label: {
-            let dirty = project.isDirty(composition.snapshot, folders: library.folders)
-            HStack(spacing: WorkspaceTokens.unit) {
-                Image(systemName: "doc")
-                Text(project.fileURL?.deletingPathExtension().lastPathComponent ?? "工程")
-                if dirty {
-                    Circle()
-                        .fill(Color.accentColor)
-                        .frame(width: 6, height: 6)
-                        .accessibilityLabel("有未保存修改")
-                }
+            .alert("工程", isPresented: Binding(
+                get: { project.error != nil },
+                set: { if !$0 { project.error = nil } }
+            )) {
+                Button("好") { project.error = nil }
+            } message: {
+                Text(project.error ?? "")
             }
-        }
-        .disabled(project.busy)
-        .accessibilityIdentifier("projectMenu")
-        .confirmationDialog("当前工程有未保存的修改", isPresented: $confirmOpen) {
-            Button("放弃修改并打开", role: .destructive) { open(pendingURL) }
-            Button("取消", role: .cancel) {}
-        }
-        .alert("工程", isPresented: Binding(
-            get: { project.error != nil },
-            set: { if !$0 { project.error = nil } }
-        )) {
-            Button("好") { project.error = nil }
-        } message: {
-            Text(project.error ?? "")
-        }
-        .onChange(of: project.incomingURL, initial: true) { handleIncoming() }
-        .onChange(of: project.busy) { handleIncoming() }
-        .onDisappear { operation?.cancel() }
+            .onChange(of: project.incomingURL, initial: true) { handleIncoming() }
+            .onChange(of: project.busy) { handleIncoming() }
+            .onDisappear { operation?.cancel() }
     }
 
     private func handleIncoming() {
@@ -183,6 +185,22 @@ struct ProjectControls: View {
             panel.beginSheetModal(for: window, completionHandler: result)
         } else {
             panel.begin(completionHandler: result)
+        }
+    }
+}
+
+extension View {
+    @ViewBuilder
+    func projectSessionHost(
+        _ project: ProjectSession?,
+        composition: Composition,
+        library: AssetLibrary,
+        editing: WorkspaceEditing
+    ) -> some View {
+        if let project {
+            modifier(ProjectSessionHost(project: project, composition: composition, library: library, editing: editing))
+        } else {
+            self
         }
     }
 }

@@ -16,17 +16,11 @@ struct StagedThumbnail: View {
         let rows = page.placements(in: state, assets: batch.assets)
         let width = CGFloat(size.width) * scale
         let height = CGFloat(size.height) * scale
-        let targeted = session.active.flatMap { hit($0.point, rows: rows, scale: scale) }
         ZStack(alignment: .topLeading) {
             PageThumbnail(page: page, batch: batch, placements: rows, images: images, scale: scale, imagePixels: 360)
             ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
                 let asset = page.slots[index].assetID.flatMap { batch.assets[$0] }
-                let content = Rectangle().fill(.clear)
-                    .overlay {
-                        if targeted == row.id {
-                            Rectangle().strokeBorder(Color.accentColor, lineWidth: 2)
-                        }
-                    }
+                let content = Color.clear
                     .frame(width: row.slot.width * scale, height: row.slot.height * scale)
                     .contentShape(Rectangle())
                 Group {
@@ -38,12 +32,22 @@ struct StagedThumbnail: View {
                 }
                 .offset(x: row.slot.minX * scale, y: row.slot.minY * scale)
             }
+            if session.activePhoto != nil {
+                StagedDropTargetOverlay(
+                    page: page,
+                    rows: rows,
+                    scale: scale,
+                    bounds: bounds,
+                    visibleListFrame: visibleListFrame,
+                    session: session
+                )
+            }
         }
         .frame(width: width, height: height)
         .miniPaperElevation(cornerRadius: WorkspaceTokens.microRadius)
         .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { bounds = $0 }
         .onChange(of: session.released) { _, released in
-            guard let released, let slot = hit(released.point, rows: rows, scale: scale),
+            guard let released, let slot = Self.hit(released.point, page: page, rows: rows, scale: scale, bounds: bounds, visibleListFrame: visibleListFrame),
                   session.acceptRelease(released.id) else { return }
             drop(released.photo, page, slot)
         }
@@ -51,12 +55,42 @@ struct StagedThumbnail: View {
         .accessibilityHidden(true)
     }
 
-    private func hit(_ point: CGPoint, rows: [PageLayout.Placement], scale: CGFloat) -> UUID? {
+    static func hit(
+        _ point: CGPoint,
+        page: CollagePage,
+        rows: [PageLayout.Placement],
+        scale: CGFloat,
+        bounds: CGRect,
+        visibleListFrame: CGRect
+    ) -> UUID? {
         guard bounds.intersection(visibleListFrame).contains(point), scale > 0 else { return nil }
         let local = CGPoint(x: (point.x - bounds.minX) / scale, y: (point.y - bounds.minY) / scale)
         if page.template == .free {
             return rows.reversed().first { ($0.image ?? $0.guide).contains(local) }?.id
         }
         return rows.reversed().first { $0.slot.contains(local) }?.id
+    }
+}
+
+private struct StagedDropTargetOverlay: View {
+    let page: CollagePage
+    let rows: [PageLayout.Placement]
+    let scale: CGFloat
+    let bounds: CGRect
+    let visibleListFrame: CGRect
+    let session: PhotoDragSession
+
+    var body: some View {
+        let targeted = session.active.flatMap {
+            StagedThumbnail.hit($0.point, page: page, rows: rows, scale: scale, bounds: bounds, visibleListFrame: visibleListFrame)
+        }
+        if let targeted, let row = rows.first(where: { $0.id == targeted }) {
+            let highlight = row.image ?? row.guide
+            Rectangle()
+                .strokeBorder(Color.accentColor, lineWidth: 2)
+                .frame(width: highlight.width * scale, height: highlight.height * scale)
+                .offset(x: highlight.minX * scale, y: highlight.minY * scale)
+                .allowsHitTesting(false)
+        }
     }
 }

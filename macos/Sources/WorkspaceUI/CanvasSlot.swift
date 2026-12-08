@@ -43,7 +43,11 @@ struct CanvasSlot: View {
             ZStack {
                 Rectangle().fill(.clear)
                 if let asset, let rect {
-                    AssetImageView(request: PreviewRequest(asset: asset, pixels: 1440), images: images)
+                    AssetImageView(
+                        request: PreviewRequest(asset: asset, pixels: 1440),
+                        images: images,
+                        fallbackPixels: PreviewImages.thumbnailMaxPixels
+                    )
                         .frame(width: rect.width, height: rect.height)
                         .overlay(alignment: .topTrailing) {
                             if pinned {
@@ -59,31 +63,38 @@ struct CanvasSlot: View {
                             }
                         }
                         .overlay {
-                            if tightSelectionFrame && (selected || targeted) {
-                                selectionBorder
+                            if selected || targeted {
+                                photoSelectionBorder
                             }
                         }
                         .position(x: rect.midX, y: rect.midY)
                 } else {
                     let shape = RoundedRectangle(cornerRadius: WorkspaceTokens.thumbRadius, style: .continuous)
-                    let fillColor = isLightCanvas ? Color.black.opacity(0.035) : Color.white.opacity(0.075)
+                    let fillColor: Color = if targeted {
+                        Color.accentColor.opacity(0.12)
+                    } else if isLightCanvas {
+                        Color.black.opacity(0.035)
+                    } else {
+                        Color.white.opacity(0.075)
+                    }
                     let strokeColor = isLightCanvas ? Color.black.opacity(0.22) : Color.white.opacity(0.28)
                     let labelColor = isLightCanvas ? Color.black.opacity(0.52) : Color.white.opacity(0.72)
                     ZStack {
                         shape.fill(fillColor)
-                        shape.strokeBorder(strokeColor, style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
+                        if targeted || selected {
+                            shape.strokeBorder(Color.accentColor, lineWidth: targeted ? 2.25 : 1.5)
+                        } else {
+                            shape.strokeBorder(strokeColor, style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
+                        }
                         if guide.width >= 56, guide.height >= 28 {
                             Label(hasReference ? "照片缺失" : title, systemImage: hasReference ? "photo.badge.exclamationmark" : "photo")
-                                .foregroundStyle(labelColor)
+                                .foregroundStyle(targeted ? Color.accentColor : labelColor)
                                 .font(.callout)
                                 .lineLimit(1)
                         }
                     }
                     .frame(width: guide.width, height: guide.height)
                     .position(x: guide.midX, y: guide.midY)
-                }
-                if (!tightSelectionFrame || rect == nil) && (selected || targeted) {
-                    selectionBorder
                 }
             }
             .frame(width: size.width, height: size.height)
@@ -97,11 +108,10 @@ struct CanvasSlot: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
-    private var selectionBorder: some View {
+    private var photoSelectionBorder: some View {
         Rectangle()
             .strokeBorder(Color.accentColor, lineWidth: targeted ? 2.5 : 1.5)
             .background(targeted ? Color.accentColor.opacity(0.12) : Color.clear)
-            .shadow(color: targeted ? Color.accentColor.opacity(0.28) : .clear, radius: 6)
             .allowsHitTesting(false)
     }
 }

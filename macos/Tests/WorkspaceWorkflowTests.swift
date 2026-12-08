@@ -271,6 +271,55 @@ struct WorkspaceWorkflowTests {
         }
     }
 
+    @Test func previewCacheReturnsSynchronousHitsAfterDecode() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+
+        let url = folder.appending(path: "tile.png")
+        try JPEGWriterTests.writeFixture(to: url)
+        let size = try #require(ImageDecoder.displaySize(at: url))
+        let asset = PhotoAsset(url: url, folder: folder, version: nil, size: size)
+        let request = PreviewRequest(asset: asset, pixels: PreviewImages.thumbnailMaxPixels)
+        let cache = PreviewImages()
+
+        #expect(cache.cachedImage(for: request) == nil)
+        let decoded = await cache.image(for: request)
+        #expect(decoded != nil)
+        #expect(cache.cachedImage(for: request) != nil)
+    }
+
+    @MainActor @Test func dragSessionSeparatesActivePhotoFromPointerUpdates() {
+        let session = PhotoDragSession()
+        let photo = PhotoDrag(asset: URL(fileURLWithPath: "/sample.jpg"), origin: .library)
+
+        #expect(session.activePhoto == nil)
+        let id = session.begin(photo, at: CGPoint(x: 10, y: 20))
+        #expect(session.activePhoto == photo)
+        session.update(id, to: CGPoint(x: 120, y: 240))
+        #expect(session.activePhoto == photo)
+        #expect(session.active?.point == CGPoint(x: 120, y: 240))
+        session.end(id, at: CGPoint(x: 120, y: 240))
+        #expect(session.activePhoto == nil)
+        #expect(session.active == nil)
+        #expect(session.released?.photo == photo)
+    }
+
+    @Test func exportConcurrencyThrottlesAndRasterizerClampsHighResolutionCanvases() throws {
+        #expect(ExportSession.concurrencyLimit(for: PixelSize(width: 1440, height: 1920), pageCount: 6, baseLimit: 3) == 3)
+        #expect(ExportSession.concurrencyLimit(for: PixelSize(width: 3000, height: 4000), pageCount: 6, baseLimit: 3) == 2)
+        #expect(ExportSession.concurrencyLimit(for: PixelSize(width: 6144, height: 6144), pageCount: 6, baseLimit: 3) == 1)
+
+        var snapshot = CompositionSnapshot()
+        snapshot.preset = .custom
+        snapshot.canvas = PixelSize(width: 6144, height: 61440)
+        snapshot.preservesHDR = false
+        let rendered = try PageRasterizer.render(CollagePage.empty(slotCount: 1), state: snapshot, assets: [:])
+        #expect(rendered.sdr.width == 6144)
+        #expect(rendered.sdr.height == 6144)
+        #expect(rendered.hdr == nil)
+    }
+
     @MainActor private func waitUntil(_ finished: () -> Bool) async throws {
         let deadline = ContinuousClock.now.advanced(by: .seconds(10))
         while !finished(), ContinuousClock.now < deadline {

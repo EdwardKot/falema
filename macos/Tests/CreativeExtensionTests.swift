@@ -120,6 +120,9 @@ struct CreativeExtensionTests {
         #expect(story.partnerFirst && story.reason.contains("环境照"))
         #expect(story.bonus > similar.bonus && similar.bonus > weak.bonus)
         #expect(!weak.reason.contains("环境照"))
+        // A pinned detail shot that stays first must not claim the environment shot opens the pair.
+        #expect(story.reason(anchorFirst: true).hasPrefix("建筑 · 近景细节开场"))
+        #expect(story.reason(anchorFirst: false) == story.reason)
     }
 
     @Test func repeatedUsesHaveOneJumpPerPageAndFilterByFilenameAndUsage() throws {

@@ -297,6 +297,18 @@ object WorkspaceIcons {
         }
     }
 
+    val PaperPlane: ImageVector by lazy {
+        icon("PaperPlane") {
+            moveTo(20.5f, 3.5f)
+            lineTo(3.5f, 10.5f)
+            lineTo(10.5f, 13.5f)
+            lineTo(13.5f, 20.5f)
+            close()
+            moveTo(20.5f, 3.5f)
+            lineTo(10.5f, 13.5f)
+        }
+    }
+
     val SidebarLeft: ImageVector by lazy {
         icon("SidebarLeft") {
             moveTo(4f, 5f); horizontalLineTo(20f); verticalLineTo(19f); horizontalLineTo(4f); close()

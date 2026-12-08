@@ -43,7 +43,8 @@ struct CanvasPane: View {
                 (proxy.size.height - WorkspaceTokens.canvasInset * 2) / CGFloat(canvas.height)
             ))
             let placements = page.placements(in: snapshot, assets: assets)
-            let motion = activeResize == nil ? dragSession.active.flatMap { movement($0, placements: placements, scale: scale) } : nil
+            let isDragging = dragSession.activePhoto != nil
+            let motion = (isDragging && activeResize == nil) ? dragSession.active.flatMap { movement($0, placements: placements, scale: scale) } : nil
             let isLightCanvas = WorkspaceTokens.isLightSurface(
                 red: snapshot.background.red,
                 green: snapshot.background.green,
@@ -63,11 +64,13 @@ struct CanvasPane: View {
             ZStack(alignment: .topLeading) {
                 CanvasBackgroundView(
                     color: snapshot.background,
+                    backdrop: snapshot.backdrop,
+                    canvasSize: canvas,
                     material: snapshot.material,
                     strength: snapshot.textureStrength,
                     canvasScale: scale
                 )
-                let targeted = (motion == nil && activeResize == nil)
+                let targeted = (isDragging && motion == nil && activeResize == nil)
                     ? dragSession.active.flatMap { slot(at: $0.point, placements: placements, scale: scale) }
                     : nil
                 ForEach(Array(placements.enumerated()), id: \.element.id) { index, placement in

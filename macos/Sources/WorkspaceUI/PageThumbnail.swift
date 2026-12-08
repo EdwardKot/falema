@@ -13,6 +13,8 @@ struct PageThumbnail: View {
         ZStack(alignment: .topLeading) {
             CanvasBackgroundView(
                 color: state.background,
+                backdrop: state.backdrop,
+                canvasSize: state.canvas,
                 material: state.material,
                 strength: state.textureStrength,
                 canvasScale: scale
