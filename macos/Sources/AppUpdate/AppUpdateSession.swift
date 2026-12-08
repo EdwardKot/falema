@@ -1,10 +1,11 @@
 import AppKit
-import CryptoKit
 import Foundation
 import Observation
 
-/// Sole owner of manual GitHub Releases update checks, DMG downloads, SHA-256 verification,
-/// and opening the verified DMG in Finder. Never performs automatic startup requests.
+/// Sole owner of manual GitHub Releases update checks. The DMG itself is downloaded by the default
+/// browser: every file this sandboxed app writes carries a sandbox quarantine flag that the app cannot
+/// remove, and an app copied out of such a DMG is refused by macOS ("exec/open not allowed").
+/// Never performs automatic startup requests.
 @MainActor
 @Observable
 final class AppUpdateSession {
@@ -13,9 +14,7 @@ final class AppUpdateSession {
         case checking
         case upToDate(latestTag: String?)
         case updateAvailable(MacOSUpdateCandidate)
-        case downloading(candidate: MacOSUpdateCandidate, bytesWritten: Int64, totalBytes: Int64)
-        case verifying(MacOSUpdateCandidate)
-        case ready(candidate: MacOSUpdateCandidate, fileURL: URL, sha256Verified: Bool)
+        case handedToBrowser(MacOSUpdateCandidate)
         case error(message: String, fallbackURL: URL)
     }
 
@@ -25,7 +24,6 @@ final class AppUpdateSession {
     let currentBuild: String
 
     private var activeTask: Task<Void, Never>?
-    private var activeDownloadTask: URLSessionDownloadTask?
 
     init(bundle: Bundle = .main) {
         self.currentVersion = (bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "0.0.0"
@@ -35,6 +33,7 @@ final class AppUpdateSession {
     func checkForUpdates() {
         cancel()
         state = .checking
+        Self.removeLegacyDownloads()
         let versionSnapshot = currentVersion
         activeTask = Task { [weak self] in
             do {
@@ -68,77 +67,16 @@ final class AppUpdateSession {
         }
     }
 
-    func downloadAndOpen(_ candidate: MacOSUpdateCandidate) {
-        cancel()
-        state = .downloading(candidate: candidate, bytesWritten: 0, totalBytes: candidate.dmgSizeBytes)
-        let versionSnapshot = currentVersion
-
-        activeTask = Task { [weak self] in
-            do {
-                guard ReleaseUpdateSelector.isAllowedDownloadURL(candidate.dmgDownloadURL) else {
-                    throw UpdateError.disallowedHost
-                }
-
-                let expectedSHA256 = await Self.resolveExpectedSHA256(
-                    candidate: candidate,
-                    userAgent: "Falema-macOS/\(versionSnapshot)"
-                )
-                try Task.checkCancellation()
-
-                let downloadedURL = try await Self.downloadDMG(
-                    candidate: candidate,
-                    userAgent: "Falema-macOS/\(versionSnapshot)",
-                    onTaskCreated: { [weak self] task in
-                        Task { @MainActor in self?.activeDownloadTask = task }
-                    },
-                    onProgress: { [weak self] written, total in
-                        Task { @MainActor in
-                            guard let self, case .downloading = self.state else { return }
-                            self.state = .downloading(
-                                candidate: candidate,
-                                bytesWritten: written,
-                                totalBytes: total > 0 ? total : candidate.dmgSizeBytes
-                            )
-                        }
-                    }
-                )
-
-                try Task.checkCancellation()
-                await MainActor.run { self?.state = .verifying(candidate) }
-
-                let verified = try await Task.detached(priority: .userInitiated) {
-                    try Self.verifyAndMoveDMG(
-                        tempURL: downloadedURL,
-                        fileName: candidate.dmgName,
-                        expectedSHA256: expectedSHA256
-                    )
-                }.value
-
-                guard let self, !Task.isCancelled else { return }
-                self.activeDownloadTask = nil
-                self.state = .ready(
-                    candidate: candidate,
-                    fileURL: verified.destinationURL,
-                    sha256Verified: verified.sha256Verified
-                )
-                NSWorkspace.shared.open(verified.destinationURL)
-            } catch is CancellationError {
-                guard let self else { return }
-                self.activeDownloadTask = nil
-                self.state = .updateAvailable(candidate)
-            } catch {
-                guard let self, !Task.isCancelled else { return }
-                self.activeDownloadTask = nil
-                self.state = .error(
-                    message: Self.friendlyErrorMessage(error),
-                    fallbackURL: candidate.htmlURL
-                )
-            }
+    /// Hands the verified-host DMG URL to the default browser, which downloads it with an ordinary
+    /// quarantine so Gatekeeper can offer 「仍要打开」 for this ad-hoc signed app.
+    func downloadInBrowser(_ candidate: MacOSUpdateCandidate) {
+        guard ReleaseUpdateSelector.isAllowedDownloadURL(candidate.dmgDownloadURL) else {
+            state = .error(message: UpdateError.disallowedHost.errorDescription ?? "", fallbackURL: candidate.htmlURL)
+            return
         }
-    }
-
-    func openDownloadedInstaller(_ fileURL: URL) {
-        NSWorkspace.shared.open(fileURL)
+        cancel()
+        NSWorkspace.shared.open(candidate.dmgDownloadURL)
+        state = .handedToBrowser(candidate)
     }
 
     func openReleasePage(_ url: URL) {
@@ -149,24 +87,14 @@ final class AppUpdateSession {
     func cancel() {
         activeTask?.cancel()
         activeTask = nil
-        activeDownloadTask?.cancel()
-        activeDownloadTask = nil
-        switch state {
-        case .checking:
-            state = .idle
-        case let .downloading(candidate, _, _), let .verifying(candidate):
-            state = .updateAvailable(candidate)
-        default:
-            break
-        }
+        if case .checking = state { state = .idle }
     }
 
-    // MARK: - Private HTTPS & Verification Helpers
+    // MARK: - Private HTTPS Helpers
 
     private enum UpdateError: LocalizedError {
         case disallowedHost
         case httpStatus(Int)
-        case sha256Mismatch
 
         var errorDescription: String? {
             switch self {
@@ -178,10 +106,15 @@ final class AppUpdateSession {
                 return "未找到公开的 GitHub Release（HTTP 404）"
             case let .httpStatus(code):
                 return "服务器返回 HTTP \(code)"
-            case .sha256Mismatch:
-                return "安装包 SHA-256 校验未通过，已自动删除异常文件"
             }
         }
+    }
+
+    /// v0.0.15–v0.0.18 downloaded DMGs into the container; those copies are unusable, so drop them.
+    private static func removeLegacyDownloads() {
+        let fm = FileManager.default
+        guard let caches = fm.urls(for: .cachesDirectory, in: .userDomainMask).first else { return }
+        try? fm.removeItem(at: caches.appendingPathComponent("Updates", isDirectory: true))
     }
 
     private nonisolated static func fetchAllowedHTTPSData(
@@ -205,98 +138,6 @@ final class AppUpdateSession {
             throw UpdateError.httpStatus(http.statusCode)
         }
         return data
-    }
-
-    private nonisolated static func resolveExpectedSHA256(
-        candidate: MacOSUpdateCandidate,
-        userAgent: String
-    ) async -> String? {
-        if let shaURL = candidate.sha256AssetURL,
-           let data = try? await fetchAllowedHTTPSData(url: shaURL, accept: "text/plain", userAgent: userAgent),
-           let text = String(data: data, encoding: .utf8),
-           let parsed = ReleaseUpdateSelector.parseSHA256Text(text) {
-            return parsed
-        }
-        return candidate.inlineSHA256
-    }
-
-    private nonisolated static func downloadDMG(
-        candidate: MacOSUpdateCandidate,
-        userAgent: String,
-        onTaskCreated: @escaping @Sendable (URLSessionDownloadTask) -> Void,
-        onProgress: @escaping @Sendable (Int64, Int64) -> Void
-    ) async throws -> URL {
-        var request = URLRequest(url: candidate.dmgDownloadURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
-        request.setValue("application/octet-stream", forHTTPHeaderField: "Accept")
-        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
-
-        return try await withCheckedThrowingContinuation { continuation in
-            let delegate = DMGDownloadDelegate(
-                onProgress: onProgress,
-                onFinish: { result in
-                    continuation.resume(with: result)
-                }
-            )
-            let session = URLSession(configuration: .ephemeral, delegate: delegate, delegateQueue: nil)
-            let task = session.downloadTask(with: request)
-            delegate.session = session
-            onTaskCreated(task)
-            task.resume()
-        }
-    }
-
-    private nonisolated static func verifyAndMoveDMG(
-        tempURL: URL,
-        fileName: String,
-        expectedSHA256: String?
-    ) throws -> (destinationURL: URL, sha256Verified: Bool) {
-        let fm = FileManager.default
-        defer { try? fm.removeItem(at: tempURL) }
-
-        let actualSHA256 = try computeSHA256(fileURL: tempURL)
-        let verified: Bool
-        if let expectedSHA256 {
-            guard actualSHA256.caseInsensitiveCompare(expectedSHA256) == .orderedSame else {
-                throw UpdateError.sha256Mismatch
-            }
-            verified = true
-        } else {
-            verified = false
-        }
-
-        let cachesDir = fm.urls(for: .cachesDirectory, in: .userDomainMask).first ?? fm.temporaryDirectory
-        let updatesDir = cachesDir.appendingPathComponent("Updates", isDirectory: true)
-        try fm.createDirectory(at: updatesDir, withIntermediateDirectories: true)
-
-        // Clean older downloaded DMGs to keep local cache tidy
-        if let existing = try? fm.contentsOfDirectory(at: updatesDir, includingPropertiesForKeys: nil) {
-            for item in existing {
-                try? fm.removeItem(at: item)
-            }
-        }
-
-        let safeName = fileName.replacingOccurrences(
-            of: #"[^A-Za-z0-9._-]"#,
-            with: "_",
-            options: .regularExpression
-        )
-        let finalName = safeName.lowercased().hasSuffix(".dmg") ? safeName : "\(safeName).dmg"
-        let destinationURL = updatesDir.appendingPathComponent(finalName)
-        if fm.fileExists(atPath: destinationURL.path) {
-            try fm.removeItem(at: destinationURL)
-        }
-        try fm.copyItem(at: tempURL, to: destinationURL)
-        return (destinationURL, verified)
-    }
-
-    private nonisolated static func computeSHA256(fileURL: URL) throws -> String {
-        let handle = try FileHandle(forReadingFrom: fileURL)
-        defer { try? handle.close() }
-        var hasher = SHA256()
-        while let chunk = try handle.read(upToCount: 64 * 1024), !chunk.isEmpty {
-            hasher.update(data: chunk)
-        }
-        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
     private nonisolated static func friendlyErrorMessage(_ error: Error) -> String {
@@ -329,85 +170,5 @@ private final class AllowedRedirectDelegate: NSObject, URLSessionTaskDelegate, @
             return nil
         }
         return request
-    }
-}
-
-private final class DMGDownloadDelegate: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
-    private let onProgress: @Sendable (Int64, Int64) -> Void
-    private let lock = NSLock()
-    private var onFinish: ((Result<URL, Error>) -> Void)?
-    weak var session: URLSession?
-
-    init(
-        onProgress: @escaping @Sendable (Int64, Int64) -> Void,
-        onFinish: @escaping (Result<URL, Error>) -> Void
-    ) {
-        self.onProgress = onProgress
-        self.onFinish = onFinish
-    }
-
-    private func complete(_ result: Result<URL, Error>) {
-        lock.lock()
-        let callback = onFinish
-        onFinish = nil
-        lock.unlock()
-        session?.finishTasksAndInvalidate()
-        callback?(result)
-    }
-
-    func urlSession(
-        _ session: URLSession,
-        task: URLSessionTask,
-        willPerformHTTPRedirection response: HTTPURLResponse,
-        newRequest request: URLRequest
-    ) async -> URLRequest? {
-        guard let url = request.url, ReleaseUpdateSelector.isAllowedDownloadURL(url) else {
-            return nil
-        }
-        return request
-    }
-
-    func urlSession(
-        _ session: URLSession,
-        downloadTask: URLSessionDownloadTask,
-        didWriteData bytesWritten: Int64,
-        totalBytesWritten: Int64,
-        totalBytesExpectedToWrite: Int64
-    ) {
-        onProgress(totalBytesWritten, totalBytesExpectedToWrite)
-    }
-
-    func urlSession(
-        _ session: URLSession,
-        downloadTask: URLSessionDownloadTask,
-        didFinishDownloadingTo location: URL
-    ) {
-        if let http = downloadTask.response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-            complete(.failure(NSError(
-                domain: "AppUpdateSession",
-                code: http.statusCode,
-                userInfo: [NSLocalizedDescriptionKey: "下载失败（HTTP \(http.statusCode)）"]
-            )))
-            return
-        }
-        let tempCopy = FileManager.default.temporaryDirectory
-            .appendingPathComponent("flm-update-\(UUID().uuidString).dmg")
-        do {
-            try FileManager.default.copyItem(at: location, to: tempCopy)
-            complete(.success(tempCopy))
-        } catch {
-            complete(.failure(error))
-        }
-    }
-
-    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        if let error {
-            let ns = error as NSError
-            if ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled {
-                complete(.failure(CancellationError()))
-            } else {
-                complete(.failure(error))
-            }
-        }
     }
 }

@@ -102,8 +102,8 @@ struct UpdateWindowView: View {
                 }
 
                 HStack {
-                    Button("下载并打开安装包") {
-                        updater.downloadAndOpen(candidate)
+                    Button("用浏览器下载安装包") {
+                        updater.downloadInBrowser(candidate)
                     }
                     .buttonStyle(.borderedProminent)
 
@@ -113,55 +113,23 @@ struct UpdateWindowView: View {
                 }
             }
 
-        case let .downloading(candidate, written, total):
-            VStack(alignment: .leading, spacing: 8) {
-                let writtenText = ByteCountFormatter.string(fromByteCount: written, countStyle: .file)
-                let totalText = total > 0
-                    ? " / \(ByteCountFormatter.string(fromByteCount: total, countStyle: .file))"
-                    : ""
-                Text("正在下载 v\(candidate.version.description)（\(writtenText)\(totalText)）")
-                    .font(.subheadline)
-                    .monospacedDigit()
-
-                if total > 0 {
-                    ProgressView(value: Double(written), total: Double(total))
-                } else {
-                    ProgressView()
-                }
-
-                HStack {
-                    Spacer()
-                    Button("取消下载") {
-                        updater.cancel()
-                    }
-                }
-            }
-
-        case let .verifying(candidate):
-            HStack(spacing: 10) {
-                ProgressView()
-                    .controlSize(.small)
-                Text("正在校验 v\(candidate.version.description) 安装包完整性…")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
-
-        case let .ready(candidate, fileURL, verified):
+        case let .handedToBrowser(candidate):
             VStack(alignment: .leading, spacing: 10) {
-                let verifyText = verified ? "SHA-256 校验通过" : "下载完成"
-                Label("v\(candidate.version.description) 已打开（\(verifyText)）", systemImage: "checkmark.circle.fill")
+                Label("已在浏览器中开始下载 \(candidate.dmgName)", systemImage: "arrow.down.circle.fill")
                     .font(.subheadline)
                     .foregroundStyle(.green)
-                Text("请在弹出的磁盘映像中将应用拖入「应用程序」完成替换。")
+                Text("下载完成后打开它，把「\(appName)」拖进「应用程序」替换旧版，然后退出当前版本再打开新版。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Text("若提示无法验证开发者，到「系统设置 → 隐私与安全性」点「仍要打开」。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 HStack {
-                    Button("再次打开 DMG") {
-                        updater.openDownloadedInstaller(fileURL)
+                    Button("再次下载") {
+                        updater.downloadInBrowser(candidate)
                     }
-                    .buttonStyle(.borderedProminent)
-                    Button("重新检查") {
-                        updater.checkForUpdates()
+                    Button("打开发布页") {
+                        updater.openReleasePage(candidate.htmlURL)
                     }
                 }
             }

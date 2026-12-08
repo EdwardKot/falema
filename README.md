@@ -19,7 +19,7 @@
 
 预编译安装包发布在 **[GitHub Releases](https://github.com/EdwardKot/falema/releases)**：
 
-- **macOS（Apple Silicon）**：下载最新的 `FLM-v*.dmg`，拖入「应用程序」即可使用；后续可在菜单栏 `发了吗 → 检查更新…` 手动检查并下载新版本。
+- **macOS（Apple Silicon）**：用浏览器下载最新的 `FLM-v*.dmg`，拖入「应用程序」即可使用。安装包未经苹果公证，首次打开若提示无法验证开发者，到「系统设置 → 隐私与安全性」点「仍要打开」。后续可在菜单栏 `发了吗 → 检查更新…` 手动检查，新版本同样交给浏览器下载。
 - **Android 17 平板（`arm64-v8a`）**：下载最新的 `FLM-Android-v*.apk` 安装；后续可在顶栏右上角 `设置 → 应用更新` 手动检查、校验 SHA-256 并覆盖安装。
 
 ## 核心特性
