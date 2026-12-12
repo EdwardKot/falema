@@ -86,6 +86,7 @@ struct WorkspaceView: View {
         }
         .onDisappear {
             editing.dragSession.clear()
+            editing.cancelFill()
             library.cancelScan()
             export.cancel()
         }

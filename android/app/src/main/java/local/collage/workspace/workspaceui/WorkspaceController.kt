@@ -60,6 +60,7 @@ data class WorkspaceUiState(
     val keptSlotId: String? = null,
     val pickingColor: Boolean = false,
     val isComputingSoftBg: Boolean = false,
+    val stagingAfterFill: Boolean = false,
     val isSmartPairing: Boolean = false,
     val pairReason: String? = null,
     val usageFilter: LibraryUsageFilter = LibraryUsageFilter.All,
@@ -110,6 +111,13 @@ class WorkspaceController(
     private var pendingSafExportScope: ExportScope = ExportScope.StagedBatch
     private var pairingJob: Job? = null
     private var colorJob: Job? = null
+    private var pendingFill: PendingSmartFill? = null
+
+    private fun cancelColorJob() {
+        colorJob?.cancel()
+        pendingFill = null
+        _uiState.update { it.copy(isComputingSoftBg = false, stagingAfterFill = false) }
+    }
     private var bannerJob: Job? = null
 
     init {
@@ -189,6 +197,7 @@ class WorkspaceController(
         pairingJob?.cancel()
         val snap = compositionStore.current
         val target = if (pageId == null) snap.draft else (snap.page(pageId) ?: snap.draft)
+        if (target.id != activePage().id) cancelColorJob()
         val firstSlot = target.slots.firstOrNull()?.id
         _uiState.update {
             it.copy(
@@ -397,6 +406,11 @@ class WorkspaceController(
             selectPage(null)
             return
         }
+        pendingFill?.let { request ->
+            request.requestStage()
+            _uiState.update { it.copy(stagingAfterFill = request.stageRequested) }
+            return
+        }
         if (compositionStore.stageDraft()) {
             val nextDraft = compositionStore.current.draft
             val firstSlot = nextDraft.slots.firstOrNull()?.id
@@ -507,7 +521,7 @@ class WorkspaceController(
     fun sampleColorAt(assetId: String, normX: Double, normY: Double) {
         val expectedPage = activePage()
         _uiState.update { it.copy(pickingColor = false) }
-        colorJob?.cancel()
+        cancelColorJob()
         colorJob = scope.launch {
             val sampled = colorAssist.samplePixel(assetId, normX, normY) ?: return@launch
             // Lands only if the user is still on the same, unchanged page.
@@ -528,27 +542,30 @@ class WorkspaceController(
         }
         if (contributions.isEmpty()) return
 
-        val current = page.photoBackground?.backdrop
-        colorJob?.cancel()
+        if (pendingFill != null) return
+        cancelColorJob()
+        val request = PendingSmartFill(page, snap)
+        pendingFill = request
         _uiState.update { it.copy(isComputingSoftBg = true) }
         colorJob = scope.launch {
             try {
-                // First tap gives the set's natural mat; tapping again while one shows swaps light/deep.
-                val natural = colorAssist.adaptiveBackdrop(contributions, flipped = false, canvas = snap.canvas)
-                    ?: return@launch
-                val result = if (current != null && natural.backdrop == current) {
-                    colorAssist.adaptiveBackdrop(contributions, flipped = true, canvas = snap.canvas) ?: return@launch
-                } else {
-                    natural
-                }
-                if (activePage() == page) {
-                    compositionStore.setPhotoBackground(
-                        PhotoBackground(color = result.color, backdrop = result.backdrop),
-                        page.id,
+                val result = colorAssist.adaptiveBackdrop(contributions, canvas = snap.canvas)
+                if (pendingFill !== request) return@launch
+                pendingFill = null
+                val background = result?.let { PhotoBackground(color = it.color, backdrop = it.backdrop) }
+                when (request.applyTo(compositionStore, activePage(), background)) {
+                    PendingSmartFill.Outcome.Stage -> stageCurrentDraft()
+                    PendingSmartFill.Outcome.Failed -> showBanner(
+                        if (request.stageRequested) "智能填充失败，未加入待渲染" else "无法读取画布上的照片"
                     )
+                    PendingSmartFill.Outcome.Changed -> if (request.stageRequested) showBanner("画布已更改，未加入待渲染")
+                    PendingSmartFill.Outcome.Applied -> Unit
                 }
             } finally {
-                _uiState.update { it.copy(isComputingSoftBg = false) }
+                if (pendingFill == null || pendingFill === request) {
+                    pendingFill = null
+                    _uiState.update { it.copy(isComputingSoftBg = false, stagingAfterFill = false) }
+                }
             }
         }
     }

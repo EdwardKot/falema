@@ -90,7 +90,6 @@ class ColorAssistEngine(
     /** Tone-on-tone gallery mat for the placed photos; `null` if any photo cannot be read. */
     suspend fun adaptiveBackdrop(
         contributions: List<Contribution>,
-        flipped: Boolean,
         canvas: PixelSize? = null,
     ): SoftBackgroundMath.BackdropResult? {
         if (contributions.isEmpty()) return null
@@ -103,7 +102,7 @@ class ColorAssistEngine(
         val placements = contributions.map { item ->
             item.frame?.let { SoftBackgroundMath.LightPlacement(photo = item.assetId, frame = it) }
         }
-        return SoftBackgroundMath.adaptiveBackdrop(weighted, flipped, placements, canvas)
+        return SoftBackgroundMath.adaptiveBackdrop(weighted, placements = placements, canvas = canvas)
     }
 
     /**

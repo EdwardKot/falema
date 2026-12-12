@@ -667,20 +667,21 @@ internal fun CanvasStagePane(
 
                 // Primary CTA: Stage draft or switch back to new draft
                 if (isDraft) {
+                    val stageLabel = if (uiState.stagingAfterFill) "填充后加入" else "加入待渲染"
                     Button(
                         onClick = onStageOrNewDraft,
-                        enabled = page.isComplete,
+                        enabled = page.isComplete && !uiState.stagingAfterFill,
                         contentPadding = PaddingValues(horizontal = if (showPrimaryLabel) 14.dp else 0.dp),
                         modifier = primarySize,
                     ) {
                         Icon(
                             imageVector = WorkspaceIcons.Plus,
-                            contentDescription = if (showPrimaryLabel) null else "加入待渲染",
+                            contentDescription = if (showPrimaryLabel) null else stageLabel,
                             modifier = Modifier.size(15.dp),
                         )
                         if (showPrimaryLabel) {
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("加入待渲染", style = MaterialTheme.typography.labelMedium)
+                            Text(stageLabel, style = MaterialTheme.typography.labelMedium)
                         }
                     }
                 } else {

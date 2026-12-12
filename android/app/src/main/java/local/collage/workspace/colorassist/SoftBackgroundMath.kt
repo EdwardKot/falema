@@ -73,7 +73,7 @@ object SoftBackgroundMath {
      * 1. Hue and strength come from the grade's colour cast (mid-tones, accents down-weighted), so
      *    teal-graded streets get slate, golden hour gets warm paper, black-and-white gets neutral.
      * 2. Light mat sits just above the photos' highlights; dark mat sits just above their shadows.
-     *    Low-key sets default dark; [flipped] swaps.
+     *    Low-key sets default dark.
      * 3. One hue only, very low chroma, a gentle light fall-off and one soft glow.
      * 4. 智能填充: with [placements] (aligned with [items]) and [canvas], each placed photo's edge colours
      *    spill into the margin around it as light ([CanvasBackdrop.SmartLight]). The more neighbouring
@@ -81,7 +81,6 @@ object SoftBackgroundMath {
      */
     fun adaptiveBackdrop(
         items: List<WeightedProfile>,
-        flipped: Boolean = false,
         placements: List<LightPlacement?> = emptyList(),
         canvas: PixelSize? = null,
     ): BackdropResult? {
@@ -108,7 +107,7 @@ object SoftBackgroundMath {
         val shadows = percentile(0.10, histogram)
         val median = percentile(0.50, histogram)
         val highlights = percentile(0.92, histogram)
-        val dark = (median < 0.32) != flipped
+        val dark = median < 0.32
 
         val placed = ArrayList<Pair<String, EdgeStrips.Placed>>()
         if (canvas != null && canvas.width > 0 && canvas.height > 0) {
@@ -120,8 +119,9 @@ object SoftBackgroundMath {
         val conflict = if (canvas != null) EdgeStrips.conflict(placed.map { it.second }, canvas) else 0.0
         val keepChroma = 1 - 0.7 * conflict
 
-        val castChroma = sqrt(castA * castA + castB * castB)
-        val castHue = OkLab(0.5, castA, castB).hueDegrees
+        val shared = EdgeStrips.sharedHue(placed.map { it.second.strips })
+        val castChroma = max(if (shared == null) 0.0 else 0.012, sqrt(castA * castA + castB * castB))
+        val castHue = shared ?: OkLab(0.5, castA, castB).hueDegrees
         val neutral = castChroma < 0.004
         // Pale tints of orange-red read as pink and of cyan as mint; real mats are warm paper or
         // blue-grey, so the light variant leans toward the nearer of those two hues.
@@ -152,10 +152,10 @@ object SoftBackgroundMath {
 
         val light = if (placed.isEmpty()) null else CanvasBackdrop.SmartLight(
             dark = dark,
-            reach = 0.2,
-            strength = 0.9,
-            harmony = 0.15,
-            seam = 0.85,
+            reach = 0.28,
+            strength = 0.55,
+            harmony = 0.22,
+            seam = 1.0,
             conflict = conflict,
             keyHue = if (neutral) null else castHue,
             sources = placed.take(16).map { (photo, item) ->

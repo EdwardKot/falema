@@ -13,8 +13,8 @@ class AdaptiveBackdropTest {
     private fun profile(red: Double, green: Double, blue: Double) =
         SoftBackgroundMath.syntheticProfile(red = red, green = green, blue = blue)
 
-    private fun mat(vararg items: Pair<SoftBackgroundMath.PhotoProfile, Double>, flipped: Boolean = false) =
-        SoftBackgroundMath.adaptiveBackdrop(items.map { WeightedProfile(it.first, it.second) }, flipped)!!
+    private fun mat(vararg items: Pair<SoftBackgroundMath.PhotoProfile, Double>) =
+        SoftBackgroundMath.adaptiveBackdrop(items.map { WeightedProfile(it.first, it.second) })!!
 
     private fun lab(color: BackgroundColor) = OkLab.of(color)
 
@@ -23,23 +23,29 @@ class AdaptiveBackdropTest {
         return min(raw, 360 - raw)
     }
 
+    @Test fun sharedHueWrapsAtRedAndRejectsUnrelatedRims() {
+        fun rim(h: Double) = EdgeStrips.uniform(OkLab.lch(0.6, 0.08, h))
+        assertEquals(0.0, EdgeStrips.sharedHue(listOf(rim(358.0), rim(2.0))))
+        assertEquals(null, EdgeStrips.sharedHue(listOf(rim(30.0), rim(220.0))))
+        assertEquals(null, EdgeStrips.sharedHue(listOf(rim(30.0), EdgeStrips.uniform(OkLab(0.6, 0.0, 0.0)))))
+    }
+
     @Test
     fun everydayPhotoGetsLightPaperAndNightPhotoGetsItsOwnShadows() {
         val brightWarm = profile(0.92, 0.56, 0.24)
         val darkNight = profile(0.08, 0.14, 0.28)
         val light = mat(brightWarm to 400.0)
-        val deep = mat(brightWarm to 400.0, flipped = true)
+        assertEquals(light, mat(brightWarm to 400.0))
         val night = mat(darkNight to 400.0)
 
-        for (result in listOf(light, deep, night)) assertTrue(result.backdrop.isValid)
+        for (result in listOf(light, night)) assertTrue(result.backdrop.isValid)
         assertTrue("light mat L ${lab(light.color).l}", lab(light.color).l >= 0.93)
-        assertTrue("deep mat L ${lab(deep.color).l}", lab(deep.color).l <= 0.25)
         assertTrue("night mat L ${lab(night.color).l}", lab(night.color).l in 0.16..0.25)
         assertEquals(1, light.backdrop.blobs.size)
         assertEquals(3, light.backdrop.stops.size)
 
         // A mat, not a colour: very low chroma and one hue across every stop.
-        for (result in listOf(light, deep, night)) {
+        for (result in listOf(light, night)) {
             for (stop in result.backdrop.stops) {
                 assertTrue(lab(stop).chroma < 0.03)
                 assertTrue(hueDistance(stop, result.color) <= 3.0)

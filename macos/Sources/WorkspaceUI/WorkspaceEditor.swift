@@ -61,7 +61,7 @@ struct WorkspaceEditor: View {
         Group {
             if let text {
                 HStack(spacing: WorkspaceTokens.unit + 2) {
-                    Image(systemName: editing.pickingColor ? "eyedropper" : editing.notice != nil ? "checkmark.circle" : "sparkles")
+                    Image(systemName: editing.pickingColor ? "eyedropper" : editing.notice != nil ? "info.circle" : "sparkles")
                         .font(.caption)
                         .foregroundStyle(Color.accentColor)
                     Text(text)
@@ -144,10 +144,10 @@ struct WorkspaceEditor: View {
 
     @ViewBuilder private var stageControl: some View {
         if editing.isDraft {
-            Button("加入待渲染", systemImage: "plus") { editing.stage(undo: undo) }
+            Button(editing.stageAfterFill ? "填充后加入" : "加入待渲染", systemImage: editing.stageAfterFill ? "hourglass" : "plus") { editing.stage(undo: undo) }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.return, modifiers: .command)
-                .disabled(!editing.canStage)
+                .disabled(!editing.canStage || editing.stageAfterFill)
                 .accessibilityIdentifier("stageDraft")
         } else {
             Button("新拼图", systemImage: "plus") { editing.choosePage(nil) }

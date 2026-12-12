@@ -133,21 +133,18 @@ struct InspectorPane: View {
                             photoIDs: photoIDs,
                             canGenerate: hasReadablePhoto,
                             isActive: activeBackdrop != nil,
-                            canvasSize: composition.snapshot.canvas,
-                            resolveContributions: {
-                                let placements = sourcePage.placements(in: composition.snapshot, assets: assets)
-                                return zip(sourcePage.slots, placements).compactMap { slot, placement in
-                                    guard let assetID = slot.assetID, let asset = assets[assetID], let rect = placement.image else { return nil }
-                                    return ColorAssist.Contribution(asset: asset, area: Double(rect.width * rect.height), frame: rect)
-                                }
-                            },
-                            colors: colors
-                        ) { result in
-                            editing.applyPhotoBackground(
-                                PhotoBackground(color: result.color, backdrop: result.backdrop),
-                                from: sourcePage,
-                                undo: undo
-                            )
+                            generating: editing.isFilling
+                        ) {
+                            let placements = sourcePage.placements(in: composition.snapshot, assets: assets)
+                            let items: [ColorAssist.Contribution] = zip(sourcePage.slots, placements).compactMap { slot, placement in
+                                guard let assetID = slot.assetID, let asset = assets[assetID], let rect = placement.image else { return nil }
+                                return ColorAssist.Contribution(asset: asset, area: Double(rect.width * rect.height), frame: rect)
+                            }
+                            let canvas = composition.snapshot.canvas
+                            editing.startFill(from: sourcePage, undo: undo) { [colors] in
+                                guard items.count == photoIDs.count else { return nil }
+                                return await colors.adaptiveBackdrop(weighted: items, canvas: canvas)
+                            }
                         }
                         .frame(maxWidth: 108)
                         .id(sourcePage.id)

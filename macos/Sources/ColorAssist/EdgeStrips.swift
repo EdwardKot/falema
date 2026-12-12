@@ -23,6 +23,28 @@ struct EdgeStrips: Sendable, Equatable {
         )
     }
 
+    /// Prefer a hue present along every photo's rim. Ignore isolated accents and grey noise.
+    static func sharedHue(_ photos: [EdgeStrips]) -> Double? {
+        guard photos.count > 1 else { return nil }
+        var support = Array(repeating: 1.0, count: 72)
+        for photo in photos {
+            let samples = photo.top + photo.bottom + photo.left + photo.right
+            guard !samples.isEmpty else { return nil }
+            var scores = Array(repeating: 0.0, count: 72)
+            for lab in samples where lab.chroma > 0.015 {
+                let weight = min(1, (lab.chroma - 0.015) / 0.05)
+                let hue = lab.hueDegrees
+                for i in scores.indices {
+                    let delta = abs(hue - Double(i * 5))
+                    scores[i] += weight * max(0, 1 - min(delta, 360 - delta) / 30)
+                }
+            }
+            for i in support.indices { support[i] = min(support[i], scores[i] / Double(samples.count)) }
+        }
+        guard let best = support.indices.max(by: { support[$0] < support[$1] }), support[best] >= 0.12 else { return nil }
+        return Double(best * 5)
+    }
+
     static func uniform(_ lab: OKLab) -> EdgeStrips {
         let strip = Array(repeating: lab, count: 4)
         return EdgeStrips(top: strip, bottom: strip, left: strip, right: strip)

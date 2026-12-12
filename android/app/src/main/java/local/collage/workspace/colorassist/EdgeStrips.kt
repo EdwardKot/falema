@@ -34,6 +34,29 @@ data class EdgeStrips(
     companion object {
         const val THUMBNAIL_LONG_SIDE = 96
 
+        /** Same 5° bins and minimum per-photo support as EdgeStrips.swift. */
+        fun sharedHue(photos: List<EdgeStrips>): Double? {
+            if (photos.size < 2) return null
+            val support = DoubleArray(72) { 1.0 }
+            for (photo in photos) {
+                val samples = photo.top + photo.bottom + photo.left + photo.right
+                if (samples.isEmpty()) return null
+                val scores = DoubleArray(72)
+                for (lab in samples) {
+                    if (lab.chroma <= 0.015) continue
+                    val weight = min(1.0, (lab.chroma - 0.015) / 0.05)
+                    val hue = lab.hueDegrees
+                    for (i in scores.indices) {
+                        val delta = kotlin.math.abs(hue - i * 5)
+                        scores[i] += weight * max(0.0, 1 - min(delta, 360 - delta) / 30)
+                    }
+                }
+                for (i in support.indices) support[i] = min(support[i], scores[i] / samples.size)
+            }
+            val best = support.indices.maxBy { support[it] }
+            return if (support[best] >= 0.12) best * 5.0 else null
+        }
+
         fun uniform(lab: OkLab): EdgeStrips {
             val strip = List(4) { lab }
             return EdgeStrips(strip, strip, strip, strip)

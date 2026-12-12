@@ -186,21 +186,21 @@ struct CreativeWorkflowTests {
             return min(raw, 360 - raw)
         }
 
-        // 1. Everyday photo → light mat above its highlights; second click (flipped) → dark mat.
+        // 1. Everyday photo → light mat above its highlights; repeat clicks keep the same mat.
         //    A night photo defaults to a dark mat close to its own shadows, not a lit brown frame.
         let brightWarm = ColorAssist.syntheticProfile(red: 0.92, green: 0.56, blue: 0.24)
         let darkNight = ColorAssist.syntheticProfile(red: 0.08, green: 0.14, blue: 0.28)
         let lightResult = try #require(ColorAssist.adaptiveBackdrop(from: [(brightWarm, 400)]))
-        let deepResult = try #require(ColorAssist.adaptiveBackdrop(from: [(brightWarm, 400)], flipped: true))
+        let repeated = try #require(ColorAssist.adaptiveBackdrop(from: [(brightWarm, 400)]))
         let nightResult = try #require(ColorAssist.adaptiveBackdrop(from: [(darkNight, 400)]))
-        #expect(lightResult.backdrop.isValid && deepResult.backdrop.isValid && nightResult.backdrop.isValid)
+        #expect(lightResult.backdrop.isValid && nightResult.backdrop.isValid)
         #expect(OKLab(lightResult.color).l >= 0.93)
-        #expect(OKLab(deepResult.color).l <= 0.25)
+        #expect(repeated == lightResult)
         #expect(OKLab(nightResult.color).l <= 0.25 && OKLab(nightResult.color).l >= 0.16)
         #expect(lightResult.backdrop.blobs.count == 1)
 
         // 2. A mat, not a colour: very low chroma and a single hue across every stop.
-        for result in [lightResult, deepResult, nightResult] {
+        for result in [lightResult, nightResult] {
             for stop in result.backdrop.stops {
                 #expect(OKLab(stop).chroma < 0.03)
                 #expect(hueDistance(stop, result.color) <= 3)
@@ -230,8 +230,8 @@ struct CreativeWorkflowTests {
 
         // 5. Renderer: deterministic, visibly a gradient, and texture-free (neighbouring pixels differ by ≤ 2/255).
         let canvas = PixelSize(width: 240, height: 320)
-        let darkResult = deepResult
-        for spec in [lightResult.backdrop, deepResult.backdrop] {
+        let darkResult = nightResult
+        for spec in [lightResult.backdrop, nightResult.backdrop] {
             let imgA = try #require(BackdropRenderer.image(for: spec, canvasSize: canvas, maxPixels: 320))
             let imgB = try #require(BackdropRenderer.image(for: spec, canvasSize: canvas, maxPixels: 320))
             #expect(imgA.width == 240 && imgA.height == 320)

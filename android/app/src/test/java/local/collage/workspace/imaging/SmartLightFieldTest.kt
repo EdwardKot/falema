@@ -107,6 +107,7 @@ class SmartLightFieldTest {
         assertTrue(smart.backdrop.isValid)
         assertEquals(listOf("a", "b"), light.sources.map { it.photo })
         assertTrue(light.conflict > 0.9)
+        assertTrue(light.reach == 0.28 && light.strength == 0.55 && light.harmony == 0.22 && light.seam == 1.0)
         assertTrue(OkLab.of(smart.color).chroma < OkLab.of(plain.color).chroma)
 
         val moss = SoftBackgroundMath.syntheticProfile(0.35, 0.50, 0.25)

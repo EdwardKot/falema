@@ -74,7 +74,7 @@ actor ColorAssist {
     }
 
     func adaptiveBackdrop(
-        weighted contributions: [Contribution], canvas: PixelSize? = nil, flipped: Bool = false
+        weighted contributions: [Contribution], canvas: PixelSize? = nil
     ) async -> BackdropResult? {
         guard !contributions.isEmpty else { return nil }
         var items: [(profile: PhotoProfile, area: Double)] = []
@@ -87,7 +87,7 @@ actor ColorAssist {
         let placements = contributions.map { item in
             item.frame.map { LightPlacement(photo: item.asset.id.absoluteString, frame: $0) }
         }
-        return Self.adaptiveBackdrop(from: items, flipped: flipped, placements: placements, canvas: canvas)
+        return Self.adaptiveBackdrop(from: items, placements: placements, canvas: canvas)
     }
 
     /// Tone-on-tone gallery mat (pure local, deterministic, texture-free).
@@ -97,14 +97,13 @@ actor ColorAssist {
     /// 1. Hue and strength come from the grade's colour cast (mid-tones, accents down-weighted),
     ///    so teal-graded streets get slate, golden hour gets warm paper, black-and-white gets neutral.
     /// 2. Light mat sits just above the photos' highlights; dark mat sits just above their shadows,
-    ///    never a lit brown frame around a night scene. Low-key sets default dark; `flipped` swaps.
+    ///    never a lit brown frame around a night scene. Low-key sets default dark.
     /// 3. One hue only, very low chroma, a gentle light fall-off and one soft glow: no hue shifts.
     /// 4. 智能填充: with `placements` (aligned with `items`) and `canvas`, each placed photo's edge
     ///    colours spill into the margin around it as light (`CanvasBackdrop.SmartLight`). The more
     ///    neighbouring photos clash, the more neutral the mat (−70 % chroma at full clash).
     nonisolated static func adaptiveBackdrop(
         from items: [(profile: PhotoProfile, area: Double)],
-        flipped: Bool = false,
         placements: [LightPlacement?] = [],
         canvas: PixelSize? = nil
     ) -> BackdropResult? {
@@ -130,7 +129,7 @@ actor ColorAssist {
         let shadows = percentile(0.10, of: histogram)
         let median = percentile(0.50, of: histogram)
         let highlights = percentile(0.92, of: histogram)
-        let dark = (median < 0.32) != flipped
+        let dark = median < 0.32
 
         var placed: [(strips: EdgeStrips, photo: String, frame: CGRect)] = []
         if let canvas, canvas.width > 0, canvas.height > 0 {
@@ -144,8 +143,9 @@ actor ColorAssist {
         } ?? 0
         let keepChroma = 1 - 0.7 * conflict
 
-        let castChroma = (castA * castA + castB * castB).squareRoot()
-        let castHue = OKLab(l: 0.5, a: castA, b: castB).hueDegrees
+        let shared = EdgeStrips.sharedHue(placed.map { $0.strips })
+        let castChroma = max(shared == nil ? 0 : 0.012, (castA * castA + castB * castB).squareRoot())
+        let castHue = shared ?? OKLab(l: 0.5, a: castA, b: castB).hueDegrees
         let neutral = castChroma < 0.004
         // Pale tints of orange-red read as pink and of cyan as mint; real mats are warm paper or
         // blue-grey, so the light variant leans toward the nearer of those two hues.
@@ -176,10 +176,10 @@ actor ColorAssist {
 
         let light: CanvasBackdrop.SmartLight? = placed.isEmpty ? nil : CanvasBackdrop.SmartLight(
             dark: dark,
-            reach: 0.2,
-            strength: 0.9,
-            harmony: 0.15,
-            seam: 0.85,
+            reach: 0.28,
+            strength: 0.55,
+            harmony: 0.22,
+            seam: 1.0,
             conflict: conflict,
             keyHue: neutral ? nil : castHue,
             sources: placed.prefix(16).map { item in

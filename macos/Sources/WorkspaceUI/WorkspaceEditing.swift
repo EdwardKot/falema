@@ -96,6 +96,7 @@ final class WorkspaceEditing {
     }
 
     func choosePage(_ id: UUID?) {
+        if id != pageID { cancelFill() }
         pageID = id
         pickingColor = false
         slotID = nil
@@ -105,8 +106,55 @@ final class WorkspaceEditing {
 
     func stage(undo: UndoManager?) {
         guard canStage else { return }
+        if isFilling {
+            stageAfterFill = true
+            return
+        }
         composition.stageDraft(undo: undo)
         choosePage(nil)
+    }
+
+    // Window-owned so collapsing the inspector cannot discard an accepted stage action.
+    private(set) var fillTask: Task<Void, Never>?
+    private(set) var stageAfterFill = false
+    var isFilling: Bool { fillTask != nil }
+
+    func cancelFill() {
+        fillTask?.cancel()
+        fillTask = nil
+        stageAfterFill = false
+    }
+
+    func startFill(from source: CollagePage, undo: UndoManager?,
+                   generate: @escaping @MainActor () async -> ColorAssist.BackdropResult?) {
+        guard page == source, !isFilling else { return }
+        let snapshot = composition.snapshot
+        fillTask = Task { [weak self, weak undo] in
+            let result = await generate()
+            guard !Task.isCancelled, let self else { return }
+            let shouldStage = stageAfterFill
+            fillTask = nil
+            stageAfterFill = false
+            let current = composition.snapshot
+            guard page == source, current.canvas == snapshot.canvas,
+                  current.arrangement == snapshot.arrangement, current.background == snapshot.background else {
+                if shouldStage { flash("画布已更改，未加入待渲染") }
+                return
+            }
+            guard let result else {
+                flash(shouldStage ? "智能填充失败，未加入待渲染" : "无法读取画布上的照片")
+                return
+            }
+            let background = PhotoBackground(color: result.color, backdrop: result.backdrop)
+            applyPhotoBackground(background, from: source, undo: undo)
+            if shouldStage {
+                guard page.photoBackground == background, canStage else {
+                    flash("未能加入待渲染，请检查照片")
+                    return
+                }
+                stage(undo: undo)
+            }
+        }
     }
 
     func clearCanvas(undo: UndoManager?) {

@@ -6,6 +6,49 @@ import Testing
 /// 智能填充 edge light. The `sharedFixture` values are asserted identically by Android
 /// `SmartLightFieldTest`, so both clients light the same photos the same way.
 struct SmartFillTests {
+    @MainActor @Test func immediateStageWaitsForFillAndCannotLeakIntoNextDraft() async throws {
+        let library = AssetLibrary()
+        let model = Composition()
+        let editing = WorkspaceEditing(composition: model, library: library)
+        let file = URL(fileURLWithPath: "/sample.jpg")
+        library.addRelocated(PhotoAsset(url: file, folder: file.deletingLastPathComponent(), version: nil,
+                                        size: PixelSize(width: 400, height: 300)))
+        for slot in editing.page.slots { editing.placeAsset(file, slot: slot.id, undo: nil) }
+        let original = editing.page
+        let result = ColorAssist.BackdropResult(color: .charcoal, backdrop: Self.fixture(dark: true).spec)
+        editing.startFill(from: original, undo: nil) { nil }
+        editing.stage(undo: nil)
+        await editing.fillTask?.value
+        #expect(editing.page == original && model.snapshot.stagedPages.isEmpty)
+        #expect(editing.notice?.contains("未加入") == true)
+
+        editing.startFill(from: original, undo: nil) { result }
+        editing.stage(undo: nil)
+        editing.stage(undo: nil)
+        #expect(model.snapshot.stagedPages.isEmpty)
+        await editing.fillTask?.value
+        let staged = try #require(model.snapshot.stagedPages.first)
+        #expect(staged.id == original.id && staged.photoBackground?.backdrop == result.backdrop)
+        #expect(editing.page.id != original.id && editing.page.photoBackground == nil)
+        #expect(model.snapshot.stagedPages.count == 1)
+
+        for slot in editing.page.slots { editing.placeAsset(file, slot: slot.id, undo: nil) }
+        editing.startFill(from: editing.page, undo: nil) { result }
+        editing.stage(undo: nil)
+        editing.clearCanvas(undo: nil)
+        await editing.fillTask?.value
+        #expect(model.snapshot.stagedPages.count == 1 && editing.page.photoBackground == nil)
+    }
+
+    @Test func sharedHueWrapsAtRedAndRejectsUnrelatedRims() {
+        func rim(_ h: Double) -> EdgeStrips {
+            .uniform(OKLab(lightness: 0.6, chroma: 0.08, hueDegrees: h))
+        }
+        #expect(EdgeStrips.sharedHue([rim(358), rim(2)]) == 0)
+        #expect(EdgeStrips.sharedHue([rim(30), rim(220)]) == nil)
+        #expect(EdgeStrips.sharedHue([rim(30), .uniform(OKLab(l: 0.6, a: 0, b: 0))]) == nil)
+    }
+
     static func fixture(dark: Bool) -> (spec: CanvasBackdrop, frames: [CGRect?], canvas: PixelSize) {
         let warm = BackgroundColor(red: 0.95, green: 0.55, blue: 0.20)
         let cool = BackgroundColor(red: 0.15, green: 0.30, blue: 0.75)
@@ -92,6 +135,7 @@ struct SmartFillTests {
         #expect(smart.backdrop.isValid)
         #expect(light.sources.map(\.photo) == ["a", "b"])
         #expect(light.conflict > 0.9)
+        #expect(light.reach == 0.28 && light.strength == 0.55 && light.harmony == 0.22 && light.seam == 1)
         #expect(OKLab(smart.color).chroma < OKLab(plain.color).chroma)
 
         // Photos of one family do not clash, and the mat keeps its grade.
